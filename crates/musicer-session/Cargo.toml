@@ -1,0 +1,25 @@
+[package]
+name = "musicer-session"
+description = "Runs a Musicer session: model thread, engine, audio backend and project I/O"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arc-swap.workspace = true
+crossbeam-channel.workspace = true
+musicer-audio.workspace = true
+musicer-compiler.workspace = true
+musicer-core.workspace = true
+musicer-engine.workspace = true
+musicer-engine-api.workspace = true
+musicer-model.workspace = true
+musicer-project.workspace = true
+musicer-time.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+
+[lints]
+workspace = true

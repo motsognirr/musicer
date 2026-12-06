@@ -1,0 +1,18 @@
+[package]
+name = "musicer-audio"
+description = "Audio backends for Musicer: JACK (incl. PipeWire), ALSA and a null device"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+alsa.workspace = true
+jack.workspace = true
+libc.workspace = true
+musicer-engine-api.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,82 @@
+# Musicer
+
+An integrated environment for composing music, written in Rust, for Linux.
+See [SPEC.md](SPEC.md) for the full specification and roadmap.
+
+**Status: M0 (foundations).** You can play a sine instrument from the computer
+keyboard, edit notes in a step grid, mix tracks, and save and open projects.
+Edits during playback are glitch-free, and everything can be undone.
+
+## Build and run
+
+Requires Rust 1.95 or newer and the ALSA development headers.
+
+```sh
+# Arch
+sudo pacman -S alsa-lib pkgconf
+# Debian / Ubuntu
+sudo apt install libasound2-dev pkg-config
+
+cargo run --release
+```
+
+Audio goes through JACK (PipeWire's JACK layer works) if a server is running,
+otherwise straight to ALSA. Useful options:
+
+```sh
+musicer --backend alsa          # or jack, null (no audio device)
+musicer --period 128            # smaller buffer, lower latency
+musicer --probe-audio           # open audio silently for 2 s and report
+musicer ~/Music/Musicer/Song.musicer
+musicer --help
+```
+
+Debug builds (`cargo run`) check real-time safety: any memory allocation on
+the audio thread aborts with a message. Use `--release` for normal playing.
+
+## Playing from the computer keyboard
+
+Play mode is on at start (toggle with the key left of `1`). Two rows form a
+piano, tracker-style:
+
+```
+  2   3       5   6   7       9   0       =        black keys
+Q   W   E   R   T   Y   U   I   O   P   [   ]      C4 upwards
+
+  S   D       G   H   J       L   ;                black keys
+Z   X   C   V   B   N   M   ,   .   /              C3 upwards
+```
+
+| Key | Action |
+|---|---|
+| `←` `→` | Octave down / up |
+| `↓` `↑` | Velocity down / up |
+| Shift (hold) | Sustain |
+| Space | Play / stop (stop twice to return to the start) |
+| Shift+Space | Play from the start |
+| Alt+L, Alt+M | Loop, metronome |
+| Alt+0, Alt+S | Mute, solo the selected track |
+| Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
+| Ctrl+S, Ctrl+O, Ctrl+N | Save, open, new |
+
+Outside play mode the single-key shortcuts work without Alt. Help →
+Keyboard shortcuts lists everything.
+
+## Development
+
+```sh
+cargo test --workspace                               # debug, real-time checks on
+cargo test --workspace --release -- --include-ignored
+cargo clippy --workspace --all-targets
+cargo fmt --all
+```
+
+The workspace is split into crates by responsibility (SPEC.md §8.2):
+`musicer-model` (document, commands, history) has no audio or UI code;
+`musicer-engine` is the real-time engine; `musicer-compiler` turns documents
+into engine plans; `musicer-session` runs the model thread and owns the audio
+stream; `musicer-ui` is the egui front end.
+
+## License
+
+GPL-3.0-or-later.

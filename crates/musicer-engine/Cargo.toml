@@ -1,0 +1,22 @@
+[package]
+name = "musicer-engine"
+description = "Musicer's real-time audio engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+assert_no_alloc.workspace = true
+musicer-core.workspace = true
+musicer-dsp.workspace = true
+musicer-engine-api.workspace = true
+musicer-time.workspace = true
+rtrb.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+musicer-devices.workspace = true
+
+[lints]
+workspace = true

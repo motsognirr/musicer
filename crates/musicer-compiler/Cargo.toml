@@ -1,0 +1,21 @@
+[package]
+name = "musicer-compiler"
+description = "Compiles Musicer documents into real-time render plans"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+musicer-devices.workspace = true
+musicer-engine.workspace = true
+musicer-engine-api.workspace = true
+musicer-model.workspace = true
+musicer-time.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+assert_no_alloc.workspace = true
+
+[lints]
+workspace = true

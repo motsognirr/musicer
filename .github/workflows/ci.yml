@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    name: fmt, clippy, tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libxkbcommon-dev libwayland-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+
+      # Debug tests run with assert_no_alloc active: any allocation on the
+      # audio thread aborts the test binary (spec §9.2).
+      - name: Tests (debug, real-time checks on)
+        run: cargo test --workspace
+
+      # Release tests include the ones that need panics to unwind
+      # predictably through the audio callback.
+      - name: Tests (release)
+        run: cargo test --workspace --release -- --include-ignored
+
+      - name: Minimum supported Rust version
+        run: |
+          rustup toolchain install 1.95 --profile minimal
+          cargo +1.95 check --workspace --all-targets

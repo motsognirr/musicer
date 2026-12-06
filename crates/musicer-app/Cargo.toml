@@ -1,0 +1,23 @@
+[package]
+name = "musicer-app"
+description = "Musicer: an integrated environment for composing music"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "musicer"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+assert_no_alloc.workspace = true
+musicer-audio.workspace = true
+musicer-session.workspace = true
+musicer-ui.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

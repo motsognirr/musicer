@@ -1,0 +1,162 @@
+//! Headless frames: the real UI code, driven with synthetic input, on the
+//! null audio backend.
+
+use crate::app::{Dialog, MusicerApp};
+use egui::{Event, Key, Modifiers, RawInput, Rect, pos2};
+use musicer_audio::{AudioPrefs, BackendChoice, BackendKind};
+use musicer_session::{Session, SessionConfig};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+struct Harness {
+    ctx: egui::Context,
+    app: MusicerApp,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let session = Session::start(SessionConfig {
+            backend: BackendChoice::Only(BackendKind::Null),
+            audio: AudioPrefs::default(),
+            project: None,
+        })
+        .expect("null backend starts");
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut h = Self {
+            ctx,
+            app: MusicerApp::new(session),
+        };
+        h.frame(Vec::new(), Modifiers::NONE);
+        h
+    }
+
+    fn frame(&mut self, mut events: Vec<Event>, modifiers: Modifiers) {
+        events.insert(0, Event::ModifiersChanged(modifiers));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1280.0, 800.0))),
+            events,
+            ..Default::default()
+        };
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(input, |ui| app.frame(ui));
+        out.drop_without_applying_deltas();
+    }
+
+    fn key(&mut self, key: Key, pressed: bool, modifiers: Modifiers) {
+        let ev = Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        self.frame(vec![ev], modifiers);
+    }
+
+    fn tap(&mut self, key: Key, modifiers: Modifiers) {
+        self.key(key, true, modifiers);
+        self.key(key, false, modifiers);
+    }
+
+    /// Runs frames until `cond` holds (the model thread is asynchronous).
+    fn wait_for(&mut self, what: &str, mut cond: impl FnMut(&MusicerApp) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !cond(&self.app) {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+            self.frame(Vec::new(), Modifiers::NONE);
+        }
+    }
+}
+
+#[test]
+fn note_keys_play_and_release() {
+    let mut h = Harness::new();
+    assert!(h.app.play_mode, "play mode is on by default");
+    h.key(Key::Z, true, Modifiers::NONE);
+    assert_eq!(h.app.keyboard.held_notes().collect::<Vec<_>>(), vec![48]);
+    h.key(Key::Q, true, Modifiers::NONE);
+    assert!(h.app.keyboard.held_notes().any(|n| n == 60));
+    h.key(Key::Z, false, Modifiers::NONE);
+    h.key(Key::Q, false, Modifiers::NONE);
+    assert_eq!(h.app.keyboard.held_notes().count(), 0);
+
+    // Octave up moves the Z row to C4.
+    h.tap(Key::ArrowRight, Modifiers::NONE);
+    h.key(Key::Z, true, Modifiers::NONE);
+    assert_eq!(h.app.keyboard.held_notes().collect::<Vec<_>>(), vec![60]);
+    // Leaving play mode releases everything.
+    h.tap(Key::Backtick, Modifiers::NONE);
+    assert!(!h.app.play_mode);
+    assert_eq!(h.app.keyboard.held_notes().count(), 0);
+}
+
+#[test]
+fn space_toggles_transport() {
+    let mut h = Harness::new();
+    h.tap(Key::Space, Modifiers::NONE);
+    h.wait_for("playback to start", |a| {
+        a.session.status().playing.load(Ordering::Relaxed)
+    });
+    h.tap(Key::Space, Modifiers::NONE);
+    h.wait_for("playback to stop", |a| {
+        !a.session.status().playing.load(Ordering::Relaxed)
+    });
+}
+
+#[test]
+fn shortcuts_edit_and_undo() {
+    let mut h = Harness::new();
+    let looping = h.app.session.doc().loop_region.enabled;
+    // In play mode single-key shortcuts need Alt; L alone is a note.
+    h.tap(Key::L, Modifiers::ALT);
+    h.wait_for("loop toggle", |a| {
+        a.session.doc().loop_region.enabled != looping
+    });
+    h.tap(Key::Z, Modifiers::COMMAND);
+    h.wait_for("undo", |a| a.session.doc().loop_region.enabled == looping);
+    h.tap(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+    h.wait_for("redo", |a| a.session.doc().loop_region.enabled != looping);
+
+    // Outside play mode the plain key works.
+    h.tap(Key::Backtick, Modifiers::NONE);
+    h.tap(Key::L, Modifiers::NONE);
+    h.wait_for("loop toggle back", |a| {
+        a.session.doc().loop_region.enabled == looping
+    });
+}
+
+#[test]
+fn keys_do_nothing_while_a_dialog_is_open() {
+    let mut h = Harness::new();
+    h.app.dialog = Some(Dialog::Shortcuts);
+    h.key(Key::Z, true, Modifiers::NONE);
+    assert_eq!(h.app.keyboard.held_notes().count(), 0);
+    h.tap(Key::Escape, Modifiers::NONE);
+    assert!(h.app.dialog.is_none(), "Escape closes the dialog");
+}
+
+#[test]
+fn every_view_renders() {
+    let mut h = Harness::new();
+    for dialog in [
+        Dialog::Shortcuts,
+        Dialog::SaveAs {
+            path: "/tmp/x.musicer".into(),
+        },
+        Dialog::Open {
+            path: "/tmp/".into(),
+        },
+        Dialog::ConfirmDiscard(crate::app::AfterDiscard::New),
+    ] {
+        h.app.dialog = Some(dialog);
+        h.frame(Vec::new(), Modifiers::NONE);
+        h.frame(Vec::new(), Modifiers::NONE);
+    }
+    h.app.dialog = None;
+    h.app.show_keyboard = false;
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.app.selected_track = None;
+    h.frame(Vec::new(), Modifiers::NONE);
+}

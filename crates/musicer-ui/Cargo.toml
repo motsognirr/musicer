@@ -1,0 +1,26 @@
+[package]
+name = "musicer-ui"
+description = "Musicer's user interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+musicer-devices.workspace = true
+musicer-dsp.workspace = true
+musicer-engine-api.workspace = true
+musicer-midi.workspace = true
+musicer-model.workspace = true
+musicer-session.workspace = true
+musicer-time.workspace = true
+tracing.workspace = true
+
+
+[dev-dependencies]
+musicer-audio.workspace = true
+
+[lints]
+workspace = true

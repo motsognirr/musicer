@@ -1,0 +1,17 @@
+[package]
+name = "musicer-project"
+description = "Musicer project folders: saving, loading and format migrations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+musicer-model.workspace = true
+ron.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

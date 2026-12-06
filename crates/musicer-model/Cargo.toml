@@ -1,0 +1,21 @@
+[package]
+name = "musicer-model"
+description = "Musicer's document model: immutable project state, commands and history"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+imbl.workspace = true
+musicer-core.workspace = true
+musicer-time.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+ron.workspace = true
+
+[lints]
+workspace = true
