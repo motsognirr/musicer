@@ -27,12 +27,13 @@ jobs:
     timeout-minutes: 20
     steps:
       # aider needs Python >=3.10,<3.13; the runner's default is newer.
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 
-      # Pinned by commit: this step holds API keys and a PR-write token, and
-      # tags can be moved. `openai/` fixes the provider routing.
+      # Actions in these jobs are pinned by commit: the jobs hold API keys and
+      # a PR-write token, and tags can be moved. `openai/` fixes the provider
+      # routing.
       - name: Review (gpt-5.6-luna)
         uses: motsognirr/aider-code-review@9f5baff07b14477a959babae220a4238dfb4a69a # v1.3.1
         with:
@@ -45,7 +46,7 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 20
     steps:
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 
