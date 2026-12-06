@@ -311,9 +311,11 @@ impl ClipLauncher {
         self.active.retain(|a| plan.find(a.target).is_some());
     }
 
-    pub(crate) fn release_all(&mut self, plan: &mut RenderPlan, offset: u32) {
-        for a in self.active.drain(..) {
-            plan.push_event(
+    /// Releases every sounding note. Returns false if some didn't fit in
+    /// their node's event list: those stay for a retry next block.
+    pub(crate) fn release_all(&mut self, plan: &mut RenderPlan, offset: u32) -> bool {
+        self.active.retain(|a| {
+            let queued = plan.push_event(
                 a.target,
                 Event {
                     offset,
@@ -323,7 +325,9 @@ impl ClipLauncher {
                     },
                 },
             );
-        }
+            !queued && plan.find(a.target).is_some()
+        });
+        self.active.is_empty()
     }
 
     pub(crate) fn begin_block(&mut self) {
@@ -365,7 +369,7 @@ impl ClipLauncher {
                     continue;
                 }
             }
-            plan.push_event(
+            let queued = plan.push_event(
                 a.target,
                 Event {
                     offset: at,
@@ -375,7 +379,13 @@ impl ClipLauncher {
                     },
                 },
             );
-            active.swap_remove(i);
+            // A full event list keeps the note for a retry next block, or
+            // it would hang. A node that is gone has nothing to release.
+            if queued || plan.find(a.target).is_none() {
+                active.swap_remove(i);
+            } else {
+                i += 1;
+            }
         }
     }
 

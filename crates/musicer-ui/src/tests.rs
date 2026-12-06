@@ -268,8 +268,28 @@ fn a_new_track_starts_with_empty_cells() {
         index: 1,
     });
     h.wait_for("the track", |a| a.session.doc().track(id).is_some());
+    let first = crate::sketch::Cell {
+        track: doc.tracks[0].id,
+        scene: doc.scenes[0].id,
+    };
+    h.app.select_cell(first);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.app.selected_cell, Some(first));
+
+    // Selecting the empty track drops the cell selection, so Delete can't
+    // remove a clip the editor doesn't show.
     h.app.selected_track = Some(id);
     h.frame(Vec::new(), Modifiers::NONE);
     let d = h.app.session.doc();
     assert!(h.app.editor_clip(&d).is_none(), "nothing to edit yet");
+    assert_eq!(h.app.selected_cell, None);
+    h.tap(Key::Delete, Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(h.app.session.doc().slot(first.track, first.scene).is_some());
+
+    // Back on the first track, the cell selection follows the editor.
+    h.app.selected_track = Some(first.track);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let d = h.app.session.doc();
+    assert_eq!(h.app.editor_clip(&d).map(|e| e.0), Some(first));
 }

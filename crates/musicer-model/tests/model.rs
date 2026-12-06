@@ -343,6 +343,27 @@ fn grid_clip_ids_must_be_unique() {
 }
 
 #[test]
+fn add_scene_rejects_duplicate_ids() {
+    let doc = default_project();
+    let t = first_track(&doc);
+    let clip = empty_clip("x", MusicalTime::beats(4));
+    let twice = Command::AddScene {
+        scene: Scene::new("x"),
+        index: 1,
+        slots: vec![(t, SlotClip::new(clip.id))],
+        clips: vec![clip.clone(), clip.clone()],
+    };
+    assert_eq!(twice.apply(&doc).unwrap_err(), CommandError::DuplicateId);
+    let reused = Command::AddScene {
+        scene: Scene::new("x"),
+        index: 1,
+        slots: vec![(t, doc.tracks[0].slots[0].unwrap())],
+        clips: vec![],
+    };
+    assert_eq!(reused.apply(&doc).unwrap_err(), CommandError::DuplicateId);
+}
+
+#[test]
 fn m0_timeline_clips_move_into_the_first_scene() {
     let mut doc = default_project();
     let clip = first_clip(&doc);

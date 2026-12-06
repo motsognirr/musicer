@@ -172,6 +172,28 @@ fn grid_clips_compile_into_the_launcher() {
 }
 
 #[test]
+fn disabling_the_instrument_retargets_the_launcher() {
+    let mut c = Compiler::new(48_000.0);
+    let mut h = History::new(default_project());
+    c.compile(h.current());
+    let dev = h.current().tracks[0].chain[0];
+    h.apply(
+        &Command::SetDeviceEnabled {
+            device: dev,
+            enabled: false,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let out = c.compile(h.current());
+    assert!(
+        kinds(&out.messages).contains(&"launcher"),
+        "the launcher must not keep a node the new plan dropped"
+    );
+}
+
+#[test]
 fn looped_clips_repeat_and_are_cut_at_the_instance_end() {
     let mut doc = default_project();
     let mut track = (*doc.tracks[0]).clone();

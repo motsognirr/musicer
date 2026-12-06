@@ -323,8 +323,7 @@ impl EngineAudio {
             self.release_pending = false;
         }
         if self.launcher_release_pending {
-            self.launcher.release_all(plan, 0);
-            self.launcher_release_pending = false;
+            self.launcher_release_pending = !self.launcher.release_all(plan, 0);
         }
         self.sequencer.begin_block();
         self.launcher.begin_block();

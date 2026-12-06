@@ -427,8 +427,11 @@ impl Command {
                 slots,
                 clips,
             } => {
+                let mut new_clips = std::collections::HashSet::new();
                 if doc.scene_index(scene.id).is_some()
-                    || clips.iter().any(|c| doc.clips.contains_key(&c.id))
+                    || clips
+                        .iter()
+                        .any(|c| doc.clips.contains_key(&c.id) || !new_clips.insert(c.id))
                 {
                     return Err(CommandError::DuplicateId);
                 }
@@ -453,6 +456,7 @@ impl Command {
                     t.slots.insert(index, cell);
                     d.tracks.set(i, Arc::new(t));
                 }
+                check_unique_slots(&d)?;
                 Ok(d)
             }
             Command::RemoveScene { scene } => {
@@ -507,6 +511,7 @@ impl Command {
                     old = std::mem::replace(&mut t.slots[index], *slot);
                 })?;
                 prune_clips(&mut d, old.map(|s| s.clip));
+                check_unique_slots(&d)?;
                 Ok(d)
             }
             Command::MoveSlot {
@@ -579,6 +584,22 @@ fn check_slot_clips<'a>(
         Err(CommandError::ClipNotFound)
     } else {
         Ok(())
+    }
+}
+
+/// Grid clip IDs are unique across the document: the launcher finds cells
+/// by them.
+fn check_unique_slots(doc: &Document) -> Result<(), CommandError> {
+    let mut seen = std::collections::HashSet::new();
+    let unique = doc
+        .tracks
+        .iter()
+        .flat_map(|t| t.slots.iter().flatten())
+        .all(|s| seen.insert(s.id));
+    if unique {
+        Ok(())
+    } else {
+        Err(CommandError::DuplicateId)
     }
 }
 

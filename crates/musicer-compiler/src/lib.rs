@@ -355,11 +355,9 @@ fn launcher_changed(prev: &Document, doc: &Document) -> bool {
     if prev.tracks.len() != doc.tracks.len() {
         return true;
     }
-    let cells_changed = prev
-        .tracks
-        .iter()
-        .zip(doc.tracks.iter())
-        .any(|(a, b)| a.id != b.id || a.slots != b.slots || a.chain != b.chain);
+    let cells_changed = prev.tracks.iter().zip(doc.tracks.iter()).any(|(a, b)| {
+        a.id != b.id || a.slots != b.slots || instrument_key(prev, a) != instrument_key(doc, b)
+    });
     cells_changed
         || clips_changed(
             prev,

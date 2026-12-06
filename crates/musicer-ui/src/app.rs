@@ -203,7 +203,8 @@ impl MusicerApp {
     }
 
     /// The clip the note editor shows: the selected cell's, if it is on
-    /// the selected track, otherwise that track's topmost clip.
+    /// the selected track, otherwise that track's topmost clip. Selection
+    /// sync moves a cell selection on another track to that clip.
     pub(crate) fn editor_clip(&self, doc: &Document) -> Option<(Cell, SlotClip)> {
         let track = doc.track(self.selected_track?)?;
         if let Some(cell) = self.selected_cell
@@ -240,6 +241,13 @@ impl MusicerApp {
             .is_some_and(|c| doc.track(c.track).is_none() || doc.scene_index(c.scene).is_none())
         {
             self.selected_cell = None;
+        }
+        // Selecting another track moves the cell selection to the clip the
+        // editor shows, so shortcuts act on what is on screen.
+        if let Some(cell) = self.selected_cell
+            && Some(cell.track) != self.selected_track
+        {
+            self.selected_cell = self.editor_clip(&doc).map(|(c, _)| c);
         }
         // Arm follows selection (spec §6.6.1).
         let armed: Vec<TrackId> = self.selected_track.into_iter().collect();
