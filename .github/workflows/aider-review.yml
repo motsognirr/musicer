@@ -1,0 +1,58 @@
+name: Aider code review
+
+# Two independent AI reviewers comment on every pull request: inline
+# `path:line` findings plus a summary. Each run replaces its own earlier
+# comments, so a new push leaves one current review per reviewer.
+# Action: https://github.com/motsognirr/aider-code-review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# One review per PR in flight: a new push cancels the run it supersedes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gpt-review:
+    runs-on: ubuntu-latest
+    # Fork PRs get no secrets, so the review could only fail; skip them.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    # A healthy review takes a few minutes; cap stalled model calls.
+    timeout-minutes: 20
+    steps:
+      # aider needs Python >=3.10,<3.13; the runner's default is newer.
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      # Actions in these jobs are pinned by commit: the jobs hold API keys and
+      # a PR-write token, and tags can be moved. `openai/` fixes the provider
+      # routing.
+      - name: Review (gpt-5.6-luna)
+        uses: motsognirr/aider-code-review@9f5baff07b14477a959babae220a4238dfb4a69a # v1.3.1
+        with:
+          openai_api_key: ${{ secrets.OPENAI_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          model: openai/gpt-5.6-luna
+
+  deepseek-review:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Review (deepseek-flash)
+        uses: motsognirr/aider-code-review@9f5baff07b14477a959babae220a4238dfb4a69a # v1.3.1
+        with:
+          deepseek_api_key: ${{ secrets.DEEPSEEK_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          model: deepseek/deepseek-flash
