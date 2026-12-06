@@ -459,4 +459,9 @@ fn a_clip_that_starts_and_stops_in_one_block_still_silences_the_timeline() {
         "the sounding note ends at the launch: {:?}",
         r.offs()
     );
+    assert!(
+        r.offs().contains(&(96_312, 42)),
+        "the note after the stop keeps its length: {:?}",
+        r.offs()
+    );
 }

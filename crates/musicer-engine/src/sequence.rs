@@ -171,7 +171,11 @@ impl Sequencer {
         while i < self.active.len() {
             let a = self.active[i];
             let ends = (a.end < seg.to).then(|| offset_of(a.end.max(seg.from)));
-            let cut = owner(a.target).since(seg.offset);
+            // A note that started at or after the takeover came after the
+            // clip stopped again in this segment: it isn't cut.
+            let cut = owner(a.target)
+                .since(seg.offset)
+                .filter(|&c| a.on_offset.is_none_or(|on| on < c));
             let mut at = match (ends, cut) {
                 (Some(e), Some(c)) => e.min(c),
                 (Some(x), None) | (None, Some(x)) => x,
