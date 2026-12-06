@@ -93,6 +93,9 @@ pub struct LauncherTrack {
     pub slots: Vec<Option<LauncherSlot>>,
     pub status: Arc<LaunchStatus>,
     state: TrackState,
+    /// Where in the current segment the track last started or stopped
+    /// playing a clip, as a block offset.
+    flip: Option<u32>,
 }
 
 impl LauncherTrack {
@@ -108,6 +111,7 @@ impl LauncherTrack {
             slots,
             status,
             state: TrackState::default(),
+            flip: None,
         }
     }
 
@@ -298,11 +302,19 @@ impl ClipLauncher {
 
     /// Whether `target`'s track is playing a grid clip (its timeline is
     /// then silent).
-    pub(crate) fn owns(&self, target: NodeKey) -> bool {
+    /// Whether a grid clip plays on `target` at `offset` in the current
+    /// segment, which silences its timeline. With several starts and stops
+    /// in one segment, everything before the last is taken as its opposite.
+    pub(crate) fn owns_at(&self, target: NodeKey, offset: u32) -> bool {
         self.table.as_ref().is_some_and(|tab| {
-            tab.tracks
-                .iter()
-                .any(|t| t.target == Some(target) && t.state.playing.is_some())
+            tab.tracks.iter().any(|t| {
+                let now = t.state.playing.is_some();
+                t.target == Some(target)
+                    && match t.flip {
+                        Some(f) if offset < f => !now,
+                        _ => now,
+                    }
+            })
         })
     }
 
@@ -419,6 +431,7 @@ impl ClipLauncher {
         });
 
         for ti in 0..tab.tracks.len() {
+            tab.tracks[ti].flip = None;
             let mut cur = a;
             for _ in 0..MAX_SWITCHES_PER_SEGMENT {
                 let track = &tab.tracks[ti];
@@ -466,6 +479,9 @@ impl ClipLauncher {
                             });
                         }
                         let seq = self.next_seq();
+                        if tab.tracks[ti].state.playing.is_some() != slot.is_some() {
+                            tab.tracks[ti].flip = Some(offset_of(t));
+                        }
                         tab.tracks[ti].state.playing = slot.map(|slot| Playing {
                             slot,
                             start: t,

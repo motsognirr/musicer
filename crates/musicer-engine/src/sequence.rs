@@ -110,8 +110,9 @@ impl Sequencer {
         self.active.len()
     }
 
-    /// Emits timeline events for one segment. Tracks for which `silenced`
-    /// is true (they play a grid clip) start no new notes.
+    /// Emits timeline events for one segment. No note starts on a track
+    /// for which `silenced` is true at the note's block offset (it plays a
+    /// grid clip then).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn segment(
         &mut self,
@@ -121,15 +122,12 @@ impl Sequencer {
         sample_rate: f64,
         seg: &Segment,
         metronome: bool,
-        silenced: &dyn Fn(NodeKey) -> bool,
+        silenced: &dyn Fn(NodeKey, u32) -> bool,
     ) {
         let offset_of = |t: MusicalTime| seg.offset_of(time, sample_rate, t);
 
         if let Some(seqs) = sequences {
             for track in &seqs.tracks {
-                if silenced(track.target) {
-                    continue;
-                }
                 let Some(node) = plan.find(track.target) else {
                     continue;
                 };
@@ -138,11 +136,14 @@ impl Sequencer {
                     if n.start >= seg.to {
                         break;
                     }
+                    let at = offset_of(n.start);
+                    if silenced(track.target, at) {
+                        continue;
+                    }
                     if self.active.len() == self.active.capacity() {
                         self.dropped += 1;
                         continue;
                     }
-                    let at = offset_of(n.start);
                     let kind = EventKind::NoteOn {
                         note_id: n.id,
                         key: n.key,

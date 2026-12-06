@@ -135,7 +135,11 @@ impl Rig {
     }
 
     fn render(&mut self, frames: usize) {
-        let block = 300; // not a divisor of a beat, so events land mid-block
+        // Not a divisor of a beat, so events land mid-block.
+        self.render_in(frames, 300);
+    }
+
+    fn render_in(&mut self, frames: usize, block: usize) {
         let mut l = vec![0.0f32; block];
         let mut r = vec![0.0f32; block];
         let mut done = 0;
@@ -368,4 +372,36 @@ fn a_track_playing_a_grid_clip_ignores_its_timeline() {
         r.e.handle.status().dropped_events.load(Ordering::Relaxed),
         0
     );
+}
+
+#[test]
+fn the_timeline_is_silenced_from_the_launch_sample_on() {
+    let mut r = Rig::new();
+    let note = |start: f64, key: u8, id: u32| SeqNote {
+        start: beats(start),
+        end: beats(start + 0.002),
+        key,
+        velocity: 1.0,
+        id,
+    };
+    r.e.handle.send(EngineMsg::Sequences(Box::new(Sequences {
+        tracks: vec![TrackSequence {
+            target: SYNTH,
+            notes: vec![note(3.995, 41, 1), note(4.005, 43, 2), note(8.005, 42, 3)],
+        }],
+    })));
+    r.grid(vec![Some(slot(A, 1.0, &[(0.0, 0.5, 60)], None))]);
+    r.e.handle.send(EngineMsg::Play);
+    // Blocks of 448 put bar 2 (sample 96 000) and bar 3 (192 000) in the
+    // middle of a block, after a timeline note and before one.
+    let block = 448;
+    r.render_in(BEAT as usize, block);
+    r.launch(Some(A), 4);
+    r.render_in(BAR as usize, block);
+    r.launch(None, 4);
+    r.render_in(BAR as usize, block);
+    let keys: Vec<u8> = r.ons().iter().map(|o| o.1).collect();
+    assert!(keys.contains(&41), "before the launch: {keys:?}");
+    assert!(!keys.contains(&43), "after the launch: {keys:?}");
+    assert!(keys.contains(&42), "after the stop: {keys:?}");
 }
