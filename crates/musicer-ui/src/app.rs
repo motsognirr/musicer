@@ -55,6 +55,8 @@ pub struct MusicerApp {
     /// The selected cell's scene or track is still being created: edits
     /// are asynchronous, so its absence doesn't mean it was removed.
     pub(crate) cell_pending: bool,
+    /// The selected track when the cell selection was last matched to it.
+    cell_track: Option<TrackId>,
     /// The device panel shows the master chain instead of the track's.
     pub(crate) show_master: bool,
     armed: Vec<TrackId>,
@@ -99,6 +101,7 @@ impl MusicerApp {
             selected_track: first,
             selected_cell: None,
             cell_pending: false,
+            cell_track: None,
             show_master: false,
             armed: Vec::new(),
             play_mode: true,
@@ -250,10 +253,11 @@ impl MusicerApp {
         }
         // Selecting another track moves the cell selection to the clip the
         // editor shows, so shortcuts act on what is on screen.
-        if let Some(cell) = self.selected_cell
-            && Some(cell.track) != self.selected_track
-        {
-            self.selected_cell = self.editor_clip(&doc).map(|(c, _)| c);
+        if self.selected_track != self.cell_track {
+            self.cell_track = self.selected_track;
+            if self.selected_cell.map(|c| c.track) != self.selected_track {
+                self.selected_cell = self.editor_clip(&doc).map(|(c, _)| c);
+            }
         }
         // Arm follows selection (spec §6.6.1).
         let armed: Vec<TrackId> = self.selected_track.into_iter().collect();

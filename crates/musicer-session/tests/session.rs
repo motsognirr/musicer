@@ -113,5 +113,14 @@ fn the_first_scene_is_cued_and_scenes_launch_and_stop() {
     });
     std::thread::sleep(Duration::from_millis(300));
     assert!(s.status().playing.load(Ordering::Relaxed));
+    // The same with the launch in a later batch than the Stop.
+    s.send(SessionCmd::Stop);
+    std::thread::sleep(Duration::from_millis(1));
+    s.send(SessionCmd::LaunchSlot {
+        track,
+        scene: doc.scenes[0].id,
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(s.status().playing.load(Ordering::Relaxed));
     s.send(SessionCmd::Stop);
 }

@@ -345,4 +345,5 @@ fn a_new_track_starts_with_empty_cells() {
     h.frame(Vec::new(), Modifiers::NONE);
     let d = h.app.session.doc();
     assert_eq!(h.app.editor_clip(&d).map(|e| e.0), Some(first));
+    assert_eq!(h.app.selected_cell, Some(first));
 }

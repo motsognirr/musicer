@@ -353,6 +353,9 @@ struct ModelThread {
     metronome: bool,
     /// Launches wait until the engine has the grid they refer to.
     after_sync: Vec<EngineMsg>,
+    /// Whether the transport plays once every Play and Stop sent or queued
+    /// has reached the engine. Its own status flag lags them.
+    playing: bool,
 }
 
 impl ModelThread {
@@ -375,6 +378,7 @@ impl ModelThread {
             armed_keys: [None; MAX_ARMED],
             metronome: false,
             after_sync: Vec::new(),
+            playing: false,
         };
         m.cue_first_scene();
         m.sync_engine();
@@ -422,15 +426,9 @@ impl ModelThread {
             }
             // Transport messages queue behind launches, so a launch and a
             // play in one batch reach the engine in the order they were made.
-            SessionCmd::Play => self.after_sync.push(EngineMsg::Play),
-            SessionCmd::Stop => self.after_sync.push(EngineMsg::Stop),
-            SessionCmd::TogglePlay => {
-                self.after_sync.push(if self.will_play() {
-                    EngineMsg::Stop
-                } else {
-                    EngineMsg::Play
-                });
-            }
+            SessionCmd::Play => self.transport(true),
+            SessionCmd::Stop => self.transport(false),
+            SessionCmd::TogglePlay => self.transport(!self.playing),
             SessionCmd::Locate(t) => self.after_sync.push(EngineMsg::Locate(t)),
             SessionCmd::SetMetronome(on) => {
                 self.metronome = on;
@@ -497,6 +495,7 @@ impl ModelThread {
     fn replace_document(&mut self, doc: Document, path: Option<PathBuf>) {
         self.after_sync.clear();
         self.engine.send(EngineMsg::Stop);
+        self.playing = false;
         self.engine.send(EngineMsg::Locate(MusicalTime::ZERO));
         self.history = History::new(doc);
         self.saved = self.history.current().clone();
@@ -515,28 +514,19 @@ impl ModelThread {
     }
 
     fn start_transport(&mut self) {
-        if !self.will_play() {
-            self.after_sync.push(EngineMsg::Play);
+        if !self.playing {
+            self.transport(true);
         }
     }
 
-    /// Whether the transport plays once the queued messages are sent: the
-    /// last queued Play or Stop decides, else the engine's current state.
-    fn will_play(&self) -> bool {
-        self.after_sync
-            .iter()
-            .rev()
-            .find_map(|m| match m {
-                EngineMsg::Play => Some(true),
-                EngineMsg::Stop => Some(false),
-                _ => None,
-            })
-            .unwrap_or_else(|| {
-                self.engine
-                    .status()
-                    .playing
-                    .load(std::sync::atomic::Ordering::Relaxed)
-            })
+    /// Queues Play or Stop behind the launches of this batch.
+    fn transport(&mut self, play: bool) {
+        self.playing = play;
+        self.after_sync.push(if play {
+            EngineMsg::Play
+        } else {
+            EngineMsg::Stop
+        });
     }
 
     /// A project opens with its first scene cued, so play starts it.
