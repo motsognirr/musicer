@@ -84,30 +84,38 @@ struct TrackState {
     queued: Option<Queued>,
 }
 
-/// Whether a track plays a grid clip in the current segment. With several
-/// starts and stops in one segment, everything before the last is taken as
-/// its opposite.
+/// Whether a track plays a grid clip in the current segment, from its
+/// state at the segment's start and end and its first and last start or
+/// stop in it. Between those two it counts as playing, so with several
+/// changes in one segment the timeline stays silent rather than doubling
+/// the clip.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Ownership {
-    /// At the end of the segment.
+    start: bool,
     now: bool,
-    /// The block offset of the last start or stop in the segment.
-    flip: Option<u32>,
+    /// Block offsets of the first and last start or stop.
+    first: Option<u32>,
+    last: Option<u32>,
 }
 
 impl Ownership {
     /// At a block offset in the segment.
     pub(crate) fn at(self, offset: u32) -> bool {
-        match self.flip {
-            Some(f) if offset < f => !self.now,
+        match (self.first, self.last) {
+            (Some(f), _) if offset < f => self.start,
+            (_, Some(l)) if offset < l => true,
             _ => self.now,
         }
     }
 
-    /// Where the grid took the track over, if it holds it at the end of a
-    /// segment that starts at `seg_offset`.
+    /// Where the grid first took the track over in a segment that starts
+    /// at `seg_offset`, if it did.
     pub(crate) fn since(self, seg_offset: u32) -> Option<u32> {
-        self.now.then(|| self.flip.unwrap_or(seg_offset))
+        if self.start {
+            Some(seg_offset)
+        } else {
+            self.first
+        }
     }
 }
 
@@ -120,9 +128,8 @@ pub struct LauncherTrack {
     pub slots: Vec<Option<LauncherSlot>>,
     pub status: Arc<LaunchStatus>,
     state: TrackState,
-    /// Where in the current segment the track last started or stopped
-    /// playing a clip, as a block offset.
-    flip: Option<u32>,
+    /// Grid ownership in the current segment.
+    own: Ownership,
 }
 
 impl LauncherTrack {
@@ -138,7 +145,7 @@ impl LauncherTrack {
             slots,
             status,
             state: TrackState::default(),
-            flip: None,
+            own: Ownership::default(),
         }
     }
 
@@ -171,7 +178,8 @@ const MAX_ACTIVE: usize = 2048;
 /// Loops of one clip emitted per segment at most (guards tiny clips).
 const MAX_LOOPS_PER_SEGMENT: usize = 256;
 /// Launches and follow actions handled per track and segment at most;
-/// the rest wait for the next segment.
+/// the rest happen at the start of the next segment, and the notes in
+/// between are skipped. Only clips a few samples long get there.
 const MAX_SWITCHES_PER_SEGMENT: usize = 64;
 
 pub(crate) struct ClipLauncher {
@@ -335,10 +343,7 @@ impl ClipLauncher {
         self.table
             .as_ref()
             .and_then(|tab| tab.tracks.iter().find(|t| t.target == Some(target)))
-            .map_or(Ownership::default(), |t| Ownership {
-                now: t.state.playing.is_some(),
-                flip: t.flip,
-            })
+            .map_or(Ownership::default(), |t| t.own)
     }
 
     /// Forgets notes whose target no longer exists (after a plan swap).
@@ -454,7 +459,13 @@ impl ClipLauncher {
         });
 
         for ti in 0..tab.tracks.len() {
-            tab.tracks[ti].flip = None;
+            let playing = tab.tracks[ti].state.playing.is_some();
+            tab.tracks[ti].own = Ownership {
+                start: playing,
+                now: playing,
+                first: None,
+                last: None,
+            };
             let mut cur = a;
             for _ in 0..MAX_SWITCHES_PER_SEGMENT {
                 let track = &tab.tracks[ti];
@@ -502,8 +513,12 @@ impl ClipLauncher {
                             });
                         }
                         let seq = self.next_seq();
-                        if tab.tracks[ti].state.playing.is_some() != slot.is_some() {
-                            tab.tracks[ti].flip = Some(offset_of(t));
+                        let own = &mut tab.tracks[ti].own;
+                        if own.now != slot.is_some() {
+                            let at = offset_of(t);
+                            own.now = slot.is_some();
+                            own.first.get_or_insert(at);
+                            own.last = Some(at);
                         }
                         tab.tracks[ti].state.playing = slot.map(|slot| Playing {
                             slot,

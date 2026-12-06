@@ -86,6 +86,9 @@ impl MusicerApp {
     }
 
     pub(crate) fn select_cell(&mut self, cell: Cell) {
+        let doc = self.session.doc();
+        self.cell_pending =
+            doc.track(cell.track).is_none() || doc.scene_index(cell.scene).is_none();
         self.selected_cell = Some(cell);
         self.selected_track = Some(cell.track);
         self.show_master = false;

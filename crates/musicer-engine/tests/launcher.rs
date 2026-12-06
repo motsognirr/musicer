@@ -400,14 +400,15 @@ fn the_timeline_is_silenced_from_the_launch_sample_on() {
     })));
     r.grid(vec![Some(slot(A, 1.0, &[(0.0, 0.5, 60)], None))]);
     r.e.handle.send(EngineMsg::Play);
-    // Blocks of 448 put bar 2 (sample 96 000) and bar 3 (192 000) in the
-    // middle of a block, after a timeline note and before one.
+    // Whole blocks of 448 put bar 2 (sample 96 000) in the block from
+    // 95 872 to 96 320 and bar 3 (192 000) in the one from 191 744 to
+    // 192 192, each after a timeline note and before one.
     let block = 448;
-    r.render_in(BEAT as usize, block);
+    r.render_in(53 * block, block);
     r.launch(Some(A), 4);
-    r.render_in(BAR as usize, block);
+    r.render_in(214 * block, block);
     r.launch(None, 4);
-    r.render_in(BAR as usize, block);
+    r.render_in(215 * block, block);
     let keys: Vec<u8> = r.ons().iter().map(|o| o.1).collect();
     assert!(keys.contains(&41), "before the launch: {keys:?}");
     assert!(!keys.contains(&43), "after the launch: {keys:?}");
@@ -415,6 +416,50 @@ fn the_timeline_is_silenced_from_the_launch_sample_on() {
     assert!(
         r.offs().contains(&(BAR, 44)),
         "a sounding timeline note ends at the launch: {:?}",
+        r.offs()
+    );
+}
+
+#[test]
+fn a_clip_that_starts_and_stops_in_one_block_still_silences_the_timeline() {
+    let mut r = Rig::new();
+    let note = |start: f64, end: f64, key: u8, id: u32| SeqNote {
+        start: beats(start),
+        end: beats(end),
+        key,
+        velocity: 1.0,
+        id,
+    };
+    r.e.handle.send(EngineMsg::Sequences(Box::new(Sequences {
+        tracks: vec![TrackSequence {
+            target: SYNTH,
+            notes: vec![
+                note(2.0, 6.0, 44, 1),
+                note(4.004, 4.005, 43, 2),
+                note(4.012, 4.013, 42, 3),
+            ],
+        }],
+    })));
+    // 240 samples long, then the track stops: bar 2 starts at 96 000, the
+    // stop comes at 96 240, both in the block from 95 872 to 96 320.
+    let stop = Some(Follow {
+        target: FollowTarget::Stop,
+        after_loops: 1,
+        chance: 1.0,
+    });
+    r.grid(vec![Some(slot(A, 0.01, &[(0.0, 0.005, 60)], stop))]);
+    r.e.handle.send(EngineMsg::Play);
+    let block = 448;
+    r.render_in(53 * block, block);
+    r.launch(Some(A), 4);
+    r.render_in(215 * block, block);
+    let keys: Vec<u8> = r.ons().iter().map(|o| o.1).collect();
+    assert!(keys.contains(&60), "the clip plays: {keys:?}");
+    assert!(!keys.contains(&43), "silent while it plays: {keys:?}");
+    assert!(keys.contains(&42), "back after it stops: {keys:?}");
+    assert!(
+        r.offs().contains(&(BAR, 44)),
+        "the sounding note ends at the launch: {:?}",
         r.offs()
     );
 }

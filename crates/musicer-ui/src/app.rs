@@ -52,6 +52,9 @@ pub struct MusicerApp {
     /// The selected grid cell. The note editor shows its clip when it is on
     /// the selected track.
     pub(crate) selected_cell: Option<Cell>,
+    /// The selected cell's scene or track is still being created: edits
+    /// are asynchronous, so its absence doesn't mean it was removed.
+    pub(crate) cell_pending: bool,
     /// The device panel shows the master chain instead of the track's.
     pub(crate) show_master: bool,
     armed: Vec<TrackId>,
@@ -95,6 +98,7 @@ impl MusicerApp {
             session,
             selected_track: first,
             selected_cell: None,
+            cell_pending: false,
             show_master: false,
             armed: Vec::new(),
             play_mode: true,
@@ -234,13 +238,15 @@ impl MusicerApp {
         if self.selected_track.is_none_or(|t| doc.track(t).is_none()) {
             self.selected_track = doc.tracks.front().map(|t| t.id);
         }
-        // A selected cell may be empty for a moment: its clip is created
-        // asynchronously. Removed tracks and scenes end the selection.
-        if self
-            .selected_cell
-            .is_some_and(|c| doc.track(c.track).is_none() || doc.scene_index(c.scene).is_none())
-        {
-            self.selected_cell = None;
+        // A selected cell may be empty for a moment: its clip, or even its
+        // scene, is created asynchronously. Once it has existed, a removed
+        // track or scene ends the selection.
+        if let Some(c) = self.selected_cell {
+            if doc.track(c.track).is_some() && doc.scene_index(c.scene).is_some() {
+                self.cell_pending = false;
+            } else if !self.cell_pending {
+                self.selected_cell = None;
+            }
         }
         // Selecting another track moves the cell selection to the clip the
         // editor shows, so shortcuts act on what is on screen.
