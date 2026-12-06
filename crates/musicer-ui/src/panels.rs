@@ -5,7 +5,7 @@ use crate::theme;
 use crate::widgets::meter;
 use egui::{Align, Button, Color32, DragValue, Id, Layout, RichText, Slider};
 use musicer_model::template::{DEFAULT_INSTRUMENT, TRACK_COLORS, instrument_track};
-use musicer_model::{Command, DeviceKind, LoopRegion, MAX_DB, MIN_DB};
+use musicer_model::{Command, LoopRegion, MAX_DB, MIN_DB};
 use musicer_session::SessionCmd;
 use musicer_time::{MusicalTime, TimeSignature};
 use std::path::PathBuf;
@@ -276,7 +276,7 @@ impl MusicerApp {
                         self.hint(&add, "Add an instrument track");
                         if add.clicked() {
                             let n = doc.tracks.len();
-                            let name = format!("Sine {}", n + 1);
+                            let name = format!("Analog {}", n + 1);
                             let (track, device, clip) = instrument_track(
                                 &name,
                                 TRACK_COLORS[n % TRACK_COLORS.len()],
@@ -462,89 +462,6 @@ impl MusicerApp {
                         let v = self.master_meter;
                         meter(ui, (v.0, v.1), egui::vec2(10.0, 40.0));
                     });
-                });
-            });
-    }
-
-    pub(crate) fn device_panel(&mut self, ui: &mut egui::Ui) {
-        let doc = self.session.doc();
-        let Some(track) = self.selected_track.and_then(|t| doc.track(t).cloned()) else {
-            return;
-        };
-        egui::Panel::bottom("devices")
-            .resizable(true)
-            .default_size(150.0)
-            .min_size(110.0)
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    for dev_id in &track.chain {
-                        let Some(dev) = doc.device(*dev_id) else {
-                            continue;
-                        };
-                        let DeviceKind::Builtin { type_id, .. } = &dev.kind;
-                        let Some(desc) = musicer_devices::descriptor(type_id) else {
-                            ui.label(format!("Unknown device {type_id}"));
-                            continue;
-                        };
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.label(
-                                    RichText::new(desc.name)
-                                        .strong()
-                                        .color(theme::track_color(track.color)),
-                                );
-                                ui.horizontal(|ui| {
-                                    for p in desc.params {
-                                        ui.vertical(|ui| {
-                                            ui.set_width(64.0);
-                                            let id = Id::unique(("param", dev.id, p.key));
-                                            let doc_value =
-                                                dev.params.get(p.key).copied().unwrap_or(p.default);
-                                            let mut v = self.shown(id, doc_value as f64);
-                                            let r = ui.add(
-                                                Slider::new(&mut v, 0.0..=1.0)
-                                                    .vertical()
-                                                    .show_value(false),
-                                            );
-                                            self.hint(
-                                                &r,
-                                                &format!(
-                                                    "{}: {} (double-click: default)",
-                                                    p.name,
-                                                    p.format(v as f32)
-                                                ),
-                                            );
-                                            let g = self.gesture(id, &r);
-                                            if r.double_clicked() {
-                                                v = p.default as f64;
-                                            }
-                                            if r.changed() || r.double_clicked() {
-                                                let label =
-                                                    format!("Change {} on {}", p.name, track.name);
-                                                self.session.edit_gesture(
-                                                    Command::SetParam {
-                                                        device: dev.id,
-                                                        key: p.key.to_owned(),
-                                                        value: v as f32,
-                                                    },
-                                                    g,
-                                                    Some(label),
-                                                );
-                                            }
-                                            self.remember(id, &r, v);
-                                            ui.label(RichText::new(p.name).small());
-                                            ui.label(
-                                                RichText::new(p.format(v as f32))
-                                                    .small()
-                                                    .color(theme::TEXT_DIM),
-                                            );
-                                        });
-                                    }
-                                });
-                            });
-                        });
-                    }
                 });
             });
     }

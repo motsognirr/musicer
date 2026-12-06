@@ -1301,7 +1301,22 @@ M0 is implemented. Simplifications compared with the full architecture, to be li
 - **Note editing** in M0 is a step grid (sixteenth notes, click to add/remove, drag to draw longer notes) for the selected track's first clip, not the piano roll of §7.4.
 - **Debug builds** install `assert_no_alloc`'s allocator for the whole app: an allocation on the audio thread aborts the process with a message.
 
-### 11.2 Early spikes
+### 11.2 M1 progress
+
+M1 is built in steps, one pull request each: (1) the Analog synth, (2) mixer basics and the core effects, (3) the sketch grid, (4) the piano roll, (5) the drum machine with synthesized kits, (6) retrospective capture, (7) the file browser and WAV export, (8) the M1 factory content (§7.21.5).
+
+**Step 1, Analog (§7.9.1), is implemented** and is the default instrument for new tracks (`musicer.analog`). Projects with M0's `musicer.sine` still open and play. What it has: three PolyBLEP/BLAMP oscillators (sine, triangle, saw, pulse with PWM, and a sine → triangle → saw → pulse morph) with octave, semitone, fine, level, pan, free or reset phase, unison up to 16 with detune, spread and blend, and hard sync, FM (phase modulation) and ring modulation from osc 1; a sub oscillator and colored noise; two filters (ladder 24/12 dB with drive, state-variable LP/HP/BP/notch/peak, comb ±, formant) in serial, parallel or split routing (osc 1 and sub to filter 1, the rest to filter 2) with key tracking and envelope amount; three DAHDSR envelopes with attack and decay/release curves; two LFOs (seven shapes, tempo sync, free or per-note, start phase, fade-in); an 8-slot mod matrix; poly (1–32 voices, oldest/quietest/same-note stealing), mono and legato modes, glide (always or legato, by time or rate), pitch bend, mod wheel, aftertouch and sustain; per-note drift; and an output stage with level, pan and soft clipper. The device panel shows parameters as grouped knobs and option lists.
+
+Simplifications, to be lifted later:
+
+- **No oversampling.** PolyBLEP keeps the oscillators clean, but driven filters and FM alias slightly at high notes. 2x/4x oversampling comes with the render settings in M4.
+- **Hard sync** smooths only the samples after each reset (half of a full PolyBLEP correction).
+- **Modulation** is the device's own 8-slot matrix with fixed per-destination ranges (pitch ±24 semitones, cutoff ±8 octaves). The general modulation system (§7.11, drag a modulator onto any knob) replaces it in M3. Free-running LFOs ignore rate modulation, because their phase is shared by all voices.
+- **Per-note expressions** (bend, pressure and timbre per note) are not implemented. Bend, mod wheel and aftertouch are per channel, from MIDI 1.0 messages.
+- **No presets or Character macros yet.** The preset system and the 30 factory presets come with step 8; macros come with racks in M3.
+- **Drift** is a fixed random offset per note (pitch and cutoff), not a slow wander.
+
+### 11.3 Early spikes
 
 Recommended early spikes (before or during M0), each time-boxed to a few days:
 

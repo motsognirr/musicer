@@ -8,7 +8,7 @@ mod processor;
 mod status;
 
 pub use buffer::AudioBuffer;
-pub use descriptor::{DeviceDescriptor, ParamDesc, ParamMapping};
+pub use descriptor::{DeviceDescriptor, ParamDesc, ParamGroup, ParamMapping, const_param_index};
 pub use event::{Event, EventKind, MAX_EVENTS_PER_NODE, push_event};
 pub use live::{LiveEvent, LiveReceiver, LiveSender, live_channel};
 pub use processor::{ProcessConfig, ProcessContext, ProcessStatus, Processor, TransportInfo};

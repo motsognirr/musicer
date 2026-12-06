@@ -6,8 +6,8 @@ use musicer_time::{MusicalTime, TempoMap, TimeSignature, TimeSignatureMap};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The built-in instrument new tracks get in M0.
-pub const DEFAULT_INSTRUMENT: &str = "musicer.sine";
+/// The built-in instrument new tracks get.
+pub const DEFAULT_INSTRUMENT: &str = "musicer.analog";
 
 /// Track colors, cycled for new tracks.
 pub const TRACK_COLORS: [[u8; 3]; 8] = [
@@ -71,7 +71,7 @@ pub fn instrument_track(
 pub fn default_project() -> Document {
     let bars = MusicalTime::beats(16);
     let (track, device, mut clip) =
-        instrument_track("Sine", TRACK_COLORS[5], DEFAULT_INSTRUMENT, bars);
+        instrument_track("Analog", TRACK_COLORS[5], DEFAULT_INSTRUMENT, bars);
     let ClipContent::Notes(notes) = &mut clip.content;
     // A-minor arpeggio, one note per eighth for the first bar.
     let eighth = MusicalTime::fraction(1, 8);

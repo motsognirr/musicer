@@ -1836,8 +1836,10 @@ dependencies = [
 name = "musicer-devices"
 version = "0.1.0"
 dependencies = [
+ "assert_no_alloc",
  "musicer-dsp",
  "musicer-engine-api",
+ "musicer-time",
 ]
 
 [[package]]

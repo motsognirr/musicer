@@ -6,6 +6,7 @@
 //! note grid, the device panel, play mode and the on-screen keyboard.
 
 mod app;
+mod device_view;
 mod grid;
 mod input;
 mod keyboard_view;

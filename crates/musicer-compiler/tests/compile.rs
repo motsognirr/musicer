@@ -43,7 +43,7 @@ fn first_compile_sends_everything_then_only_differences() {
     h.apply(
         &Command::SetParam {
             device: dev,
-            key: "out.gain".into(),
+            key: "out.level".into(),
             value: 0.1,
         },
         None,

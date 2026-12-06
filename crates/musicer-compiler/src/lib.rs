@@ -338,8 +338,16 @@ fn param_diffs(prev: &Document, doc: &Document, out: &mut Vec<EngineMsg>) {
             continue;
         };
         for (i, p) in desc.params.iter().enumerate() {
-            let a = old.params.get(p.key).copied().unwrap_or(p.default);
-            let b = dev.params.get(p.key).copied().unwrap_or(p.default);
+            let a = old
+                .params
+                .get(p.key)
+                .copied()
+                .unwrap_or(p.normalized_default());
+            let b = dev
+                .params
+                .get(p.key)
+                .copied()
+                .unwrap_or(p.normalized_default());
             if a != b {
                 out.push(EngineMsg::Param {
                     node: device_key(*id),
