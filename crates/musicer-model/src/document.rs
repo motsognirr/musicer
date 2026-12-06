@@ -148,6 +148,8 @@ impl Clip {
         for n in notes.iter_mut() {
             n.id = NoteId::new();
         }
+        // Notes sort by ID last: new IDs can reorder equal start and pitch.
+        notes.sort_by_key(|n| n.sort_key());
         c
     }
 }

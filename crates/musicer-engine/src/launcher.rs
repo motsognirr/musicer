@@ -162,6 +162,29 @@ impl LauncherTrack {
 #[derive(Default)]
 pub struct Launcher {
     pub tracks: Vec<LauncherTrack>,
+    /// Track indices sorted by target, for lookups on the audio thread.
+    by_target: Vec<(NodeKey, usize)>,
+}
+
+impl Launcher {
+    pub fn new(tracks: Vec<LauncherTrack>) -> Self {
+        let mut by_target: Vec<_> = tracks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| t.target.map(|k| (k, i)))
+            .collect();
+        by_target.sort_unstable();
+        Self { tracks, by_target }
+    }
+
+    /// The track whose clips play on `target`.
+    fn track_for(&self, target: NodeKey) -> Option<&LauncherTrack> {
+        let i = self
+            .by_target
+            .binary_search_by_key(&target, |&(k, _)| k)
+            .ok()?;
+        self.tracks.get(self.by_target[i].1)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -342,7 +365,7 @@ impl ClipLauncher {
     pub(crate) fn ownership(&self, target: NodeKey) -> Ownership {
         self.table
             .as_ref()
-            .and_then(|tab| tab.tracks.iter().find(|t| t.target == Some(target)))
+            .and_then(|tab| tab.track_for(target))
             .map_or(Ownership::default(), |t| t.own)
     }
 
@@ -450,11 +473,7 @@ impl ClipLauncher {
         // table swap) end now.
         let release_from = a;
         Self::release_where(&mut self.active, plan, seg, &offset_of, |n| {
-            let playing = tab
-                .tracks
-                .iter()
-                .find(|t| t.target == Some(n.target))
-                .and_then(|t| t.state.playing);
+            let playing = tab.track_for(n.target).and_then(|t| t.state.playing);
             (playing.is_none_or(|p| p.slot != n.slot)).then_some(release_from)
         });
 

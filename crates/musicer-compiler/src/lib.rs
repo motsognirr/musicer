@@ -347,7 +347,7 @@ impl Compiler {
         let changed = statuses.len() != self.meters.launch.len()
             || statuses.keys().ne(self.meters.launch.keys());
         self.meters.launch = statuses;
-        (Launcher { tracks }, changed)
+        (Launcher::new(tracks), changed)
     }
 }
 

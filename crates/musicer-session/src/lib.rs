@@ -453,9 +453,14 @@ impl ModelThread {
             SessionCmd::LaunchScene(scene) => {
                 let doc = self.history.current().clone();
                 if doc.scene_index(scene).is_some() {
+                    // Each clip keeps its own quantization, as when it is
+                    // launched alone.
                     for t in &doc.tracks {
-                        let slot = doc.slot(t.id, scene).map(|s| s.id.0);
-                        self.launch(&doc, t.id, slot, doc.launch_quantize);
+                        let slot = doc.slot(t.id, scene);
+                        let q = slot
+                            .and_then(|s| s.launch.quantize)
+                            .unwrap_or(doc.launch_quantize);
+                        self.launch(&doc, t.id, slot.map(|s| s.id.0), q);
                     }
                     self.start_transport();
                 }

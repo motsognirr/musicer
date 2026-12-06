@@ -116,14 +116,11 @@ impl Rig {
     }
 
     fn grid(&mut self, slots: Vec<Option<LauncherSlot>>) {
-        self.e.handle.send(EngineMsg::Launcher(Box::new(Launcher {
-            tracks: vec![LauncherTrack::new(
-                TRACK,
-                Some(SYNTH),
-                slots,
-                self.status.clone(),
-            )],
-        })));
+        self.e
+            .handle
+            .send(EngineMsg::Launcher(Box::new(Launcher::new(vec![
+                LauncherTrack::new(TRACK, Some(SYNTH), slots, self.status.clone()),
+            ]))));
     }
 
     fn launch(&mut self, slot: Option<u64>, quantize_beats: i64) {

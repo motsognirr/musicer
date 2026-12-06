@@ -386,6 +386,22 @@ fn add_track_rejects_duplicate_ids() {
 }
 
 #[test]
+fn duplicated_clips_keep_their_notes_sorted() {
+    let mut clip = empty_clip("x", MusicalTime::beats(4));
+    let ClipContent::Notes(notes) = &mut clip.content;
+    // Same start and pitch: only the IDs order them.
+    for _ in 0..16 {
+        notes.push(note(60, 0));
+    }
+    notes.sort_by_key(|n| n.id);
+    for _ in 0..8 {
+        let copy = clip.duplicate();
+        let ClipContent::Notes(n) = &copy.content;
+        assert!(n.windows(2).all(|w| w[0].id < w[1].id));
+    }
+}
+
+#[test]
 fn m0_timeline_clips_move_into_the_first_scene() {
     let mut doc = default_project();
     let clip = first_clip(&doc);
