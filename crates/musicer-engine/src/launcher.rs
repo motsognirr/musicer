@@ -84,6 +84,33 @@ struct TrackState {
     queued: Option<Queued>,
 }
 
+/// Whether a track plays a grid clip in the current segment. With several
+/// starts and stops in one segment, everything before the last is taken as
+/// its opposite.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Ownership {
+    /// At the end of the segment.
+    now: bool,
+    /// The block offset of the last start or stop in the segment.
+    flip: Option<u32>,
+}
+
+impl Ownership {
+    /// At a block offset in the segment.
+    pub(crate) fn at(self, offset: u32) -> bool {
+        match self.flip {
+            Some(f) if offset < f => !self.now,
+            _ => self.now,
+        }
+    }
+
+    /// Where the grid took the track over, if it holds it at the end of a
+    /// segment that starts at `seg_offset`.
+    pub(crate) fn since(self, seg_offset: u32) -> Option<u32> {
+        self.now.then(|| self.flip.unwrap_or(seg_offset))
+    }
+}
+
 pub struct LauncherTrack {
     /// The document's track ID.
     pub track: u64,
@@ -302,20 +329,16 @@ impl ClipLauncher {
 
     /// Whether `target`'s track is playing a grid clip (its timeline is
     /// then silent).
-    /// Whether a grid clip plays on `target` at `offset` in the current
-    /// segment, which silences its timeline. With several starts and stops
-    /// in one segment, everything before the last is taken as its opposite.
-    pub(crate) fn owns_at(&self, target: NodeKey, offset: u32) -> bool {
-        self.table.as_ref().is_some_and(|tab| {
-            tab.tracks.iter().any(|t| {
-                let now = t.state.playing.is_some();
-                t.target == Some(target)
-                    && match t.flip {
-                        Some(f) if offset < f => !now,
-                        _ => now,
-                    }
+    /// Whether a grid clip plays on `target` during the current segment,
+    /// which silences its timeline.
+    pub(crate) fn ownership(&self, target: NodeKey) -> Ownership {
+        self.table
+            .as_ref()
+            .and_then(|tab| tab.tracks.iter().find(|t| t.target == Some(target)))
+            .map_or(Ownership::default(), |t| Ownership {
+                now: t.state.playing.is_some(),
+                flip: t.flip,
             })
-        })
     }
 
     /// Forgets notes whose target no longer exists (after a plan swap).

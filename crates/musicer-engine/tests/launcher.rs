@@ -387,7 +387,15 @@ fn the_timeline_is_silenced_from_the_launch_sample_on() {
     r.e.handle.send(EngineMsg::Sequences(Box::new(Sequences {
         tracks: vec![TrackSequence {
             target: SYNTH,
-            notes: vec![note(3.995, 41, 1), note(4.005, 43, 2), note(8.005, 42, 3)],
+            notes: vec![
+                SeqNote {
+                    end: beats(6.0),
+                    ..note(2.0, 44, 4)
+                },
+                note(3.995, 41, 1),
+                note(4.005, 43, 2),
+                note(8.005, 42, 3),
+            ],
         }],
     })));
     r.grid(vec![Some(slot(A, 1.0, &[(0.0, 0.5, 60)], None))]);
@@ -404,4 +412,9 @@ fn the_timeline_is_silenced_from_the_launch_sample_on() {
     assert!(keys.contains(&41), "before the launch: {keys:?}");
     assert!(!keys.contains(&43), "after the launch: {keys:?}");
     assert!(keys.contains(&42), "after the stop: {keys:?}");
+    assert!(
+        r.offs().contains(&(BAR, 44)),
+        "a sounding timeline note ends at the launch: {:?}",
+        r.offs()
+    );
 }

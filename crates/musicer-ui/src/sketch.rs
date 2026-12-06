@@ -514,12 +514,18 @@ impl MusicerApp {
             );
             self.hint(
                 &resp,
-                "Launch the scene: every track plays its clip in this row",
+                "▶ launches the scene: every track plays its clip in this row. \
+                 Double-click the name to rename it",
             );
-            if resp.clicked() {
+            // Only ▶ launches, so a double-click to rename can't launch the
+            // scene and stop tracks, as for clips.
+            let on_launch = resp
+                .interact_pointer_pos()
+                .is_some_and(|p| p.x < rect.left() + LAUNCH_W);
+            if resp.clicked() && on_launch {
                 self.session.send(SessionCmd::LaunchScene(scene.id));
             }
-            if resp.double_clicked() {
+            if resp.double_clicked() && !on_launch {
                 self.dialog = Some(Dialog::Rename {
                     what: Rename::Scene(scene.id),
                     name: scene.name.clone(),

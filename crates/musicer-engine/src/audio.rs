@@ -403,8 +403,8 @@ impl EngineAudio {
                     to,
                 };
                 launcher.segment(plan, time, sr, &seg);
-                sequencer.segment(plan, sequences, time, sr, &seg, metronome, &|t, at| {
-                    launcher.owns_at(t, at)
+                sequencer.segment(plan, sequences, time, sr, &seg, metronome, &|t| {
+                    launcher.ownership(t)
                 });
             }
             offset += len;

@@ -6,6 +6,7 @@
 //! stuck: it plays out the length it started with.
 
 use crate::TimeMaps;
+use crate::launcher::Ownership;
 use crate::plan::RenderPlan;
 use musicer_engine_api::{Event, EventKind, NodeKey};
 use musicer_time::MusicalTime;
@@ -110,9 +111,9 @@ impl Sequencer {
         self.active.len()
     }
 
-    /// Emits timeline events for one segment. No note starts on a track
-    /// for which `silenced` is true at the note's block offset (it plays a
-    /// grid clip then).
+    /// Emits timeline events for one segment. A track playing a grid clip
+    /// (`owner`) starts no timeline notes, and its sounding ones end where
+    /// the clip took over.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn segment(
         &mut self,
@@ -122,7 +123,7 @@ impl Sequencer {
         sample_rate: f64,
         seg: &Segment,
         metronome: bool,
-        silenced: &dyn Fn(NodeKey, u32) -> bool,
+        owner: &dyn Fn(NodeKey) -> Ownership,
     ) {
         let offset_of = |t: MusicalTime| seg.offset_of(time, sample_rate, t);
 
@@ -131,13 +132,14 @@ impl Sequencer {
                 let Some(node) = plan.find(track.target) else {
                     continue;
                 };
+                let own = owner(track.target);
                 let first = track.notes.partition_point(|n| n.start < seg.from);
                 for n in &track.notes[first..] {
                     if n.start >= seg.to {
                         break;
                     }
                     let at = offset_of(n.start);
-                    if silenced(track.target, at) {
+                    if own.at(at) {
                         continue;
                     }
                     if self.active.len() == self.active.capacity() {
@@ -168,11 +170,16 @@ impl Sequencer {
         let mut i = 0;
         while i < self.active.len() {
             let a = self.active[i];
-            if a.end >= seg.to {
-                i += 1;
-                continue;
-            }
-            let mut at = offset_of(a.end.max(seg.from));
+            let ends = (a.end < seg.to).then(|| offset_of(a.end.max(seg.from)));
+            let cut = owner(a.target).since(seg.offset);
+            let mut at = match (ends, cut) {
+                (Some(e), Some(c)) => e.min(c),
+                (Some(x), None) | (None, Some(x)) => x,
+                (None, None) => {
+                    i += 1;
+                    continue;
+                }
+            };
             if let Some(on) = a.on_offset
                 && at <= on
             {

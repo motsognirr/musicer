@@ -425,12 +425,7 @@ impl ModelThread {
             SessionCmd::Play => self.after_sync.push(EngineMsg::Play),
             SessionCmd::Stop => self.after_sync.push(EngineMsg::Stop),
             SessionCmd::TogglePlay => {
-                let playing = self
-                    .engine
-                    .status()
-                    .playing
-                    .load(std::sync::atomic::Ordering::Relaxed);
-                self.after_sync.push(if playing {
+                self.after_sync.push(if self.will_play() {
                     EngineMsg::Stop
                 } else {
                     EngineMsg::Play
@@ -515,14 +510,28 @@ impl ModelThread {
     }
 
     fn start_transport(&mut self) {
-        let playing = self
-            .engine
-            .status()
-            .playing
-            .load(std::sync::atomic::Ordering::Relaxed);
-        if !playing {
+        if !self.will_play() {
             self.after_sync.push(EngineMsg::Play);
         }
+    }
+
+    /// Whether the transport plays once the queued messages are sent: the
+    /// last queued Play or Stop decides, else the engine's current state.
+    fn will_play(&self) -> bool {
+        self.after_sync
+            .iter()
+            .rev()
+            .find_map(|m| match m {
+                EngineMsg::Play => Some(true),
+                EngineMsg::Stop => Some(false),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                self.engine
+                    .status()
+                    .playing
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            })
     }
 
     /// A project opens with its first scene cued, so play starts it.

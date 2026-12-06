@@ -103,5 +103,15 @@ fn the_first_scene_is_cued_and_scenes_launch_and_stop() {
     wait_for("relaunch", || status.playing() == Some(first));
     s.send(SessionCmd::StopAllClips);
     wait_for("stop all", || status.playing().is_none());
+
+    // A launch right after Stop, before the engine has stopped, starts the
+    // transport again rather than trusting its stale "playing" flag.
+    s.send(SessionCmd::Stop);
+    s.send(SessionCmd::LaunchSlot {
+        track,
+        scene: doc.scenes[0].id,
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(s.status().playing.load(Ordering::Relaxed));
     s.send(SessionCmd::Stop);
 }
