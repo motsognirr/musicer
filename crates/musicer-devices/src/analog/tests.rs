@@ -592,3 +592,28 @@ fn set_param_keeps_voices_within_the_count() {
     h.run(200);
     assert_eq!(h.synth.active_voices(), 2);
 }
+
+#[test]
+fn activate_starts_afresh_but_keeps_parameters() {
+    let mut h = Harness::with(&[("voice.bend", 12.0)]);
+    let bend_up = Event {
+        offset: 0,
+        kind: EventKind::Midi1 {
+            data: [0xE0, 0x7F, 0x7F],
+        },
+    };
+    let wheel = Event {
+        offset: 0,
+        kind: EventKind::Midi1 {
+            data: [0xB0, 1, 127],
+        },
+    };
+    h.block(&[bend_up, wheel, on(0, 60)]);
+    h.synth.activate(&ProcessConfig {
+        sample_rate: 44_100.0,
+        max_block: BLOCK,
+    });
+    assert_eq!(h.synth.active_voices(), 0);
+    assert_eq!((h.synth.bend, h.synth.modwheel), (0.0, 0.0));
+    assert_eq!(h.synth.patch.bend_range, 12.0, "parameters survive");
+}

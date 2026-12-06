@@ -444,8 +444,16 @@ impl Processor for AnalogSynth {
         self.current = self.target;
         self.gliding = false;
         self.patch = Patch::from_params(&self.current);
+        // Everything but the parameters starts afresh.
+        self.age = 0;
         self.held_len = 0;
         self.pedal = false;
+        self.last_pitch = None;
+        self.bend = 0.0;
+        self.modwheel = 0.0;
+        self.aftertouch = 0.0;
+        self.free_phase = [0.0; 2];
+        self.free_rand = [[0.0; 2]; 2];
         self.out_gains = self.target_out_gains();
     }
 
