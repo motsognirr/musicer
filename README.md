@@ -9,13 +9,15 @@ Edits during playback are glitch-free, and everything can be undone.
 
 ## Build and run
 
-Requires Rust 1.95 or newer and the ALSA development headers.
+Requires Rust 1.95 or newer and the ALSA and JACK development files. JACK is
+loaded at runtime, so Musicer still starts without a JACK server, but the
+build needs its pkg-config file.
 
 ```sh
-# Arch
-sudo pacman -S alsa-lib pkgconf
+# Arch (pipewire-jack or jack2 provides JACK)
+sudo pacman -S alsa-lib pipewire-jack pkgconf
 # Debian / Ubuntu
-sudo apt install libasound2-dev pkg-config
+sudo apt install libasound2-dev libjack-jackd2-dev pkg-config
 
 cargo run --release
 ```
@@ -80,12 +82,14 @@ stream; `musicer-ui` is the egui front end.
 ### Pull requests and review
 
 Work happens on branches and lands on `master` through pull requests. Every
-pull request gets two automated reviews from
+pull request from a branch in this repository gets two automated reviews from
 [aider-code-review](https://github.com/motsognirr/aider-code-review)
 (GPT and DeepSeek), posted as inline comments plus a summary, next to the
 regular CI checks (format, clippy, debug and release tests). A new push
 replaces each reviewer's previous comments. The API keys come from the
 motsognirr organization's `OPENAI_API_KEY` and `DEEPSEEK_API_KEY` secrets.
+Pull requests from forks get the CI checks but no AI review, because GitHub
+does not give fork pull requests access to secrets.
 
 ## License
 
