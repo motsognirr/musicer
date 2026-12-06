@@ -31,6 +31,8 @@ pub enum ValidationError {
     SlotCount(u64),
     #[error("a follow action on track {0:016x} is invalid")]
     BadFollow(u64),
+    #[error("duplicate grid clip ID {0:016x}")]
+    DuplicateSlot(u64),
     #[error("map key does not match the entity's own ID")]
     KeyMismatch,
     #[error("loop end must be after loop start")]
@@ -46,6 +48,7 @@ impl Document {
         let mut track_ids = HashSet::new();
         let mut used_devices = HashSet::new();
         let mut scene_ids = HashSet::new();
+        let mut slot_ids = HashSet::new();
         for s in &self.scenes {
             if !scene_ids.insert(s.id) {
                 return Err(ValidationError::DuplicateScene(s.id.0));
@@ -82,6 +85,9 @@ impl Document {
                 return Err(ValidationError::SlotCount(t.id.0));
             }
             for s in t.slots.iter().flatten() {
+                if !slot_ids.insert(s.id) {
+                    return Err(ValidationError::DuplicateSlot(s.id.0));
+                }
                 if !self.clips.contains_key(&s.clip) {
                     return Err(ValidationError::MissingClip {
                         track: t.id.0,

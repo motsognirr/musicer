@@ -329,6 +329,20 @@ fn launch_settings_are_checked() {
 }
 
 #[test]
+fn grid_clip_ids_must_be_unique() {
+    let doc = default_project();
+    let original = doc.tracks[0].slots[0].unwrap();
+    let mut d = doc.clone();
+    let mut t = (*d.tracks[0]).clone();
+    t.slots[1] = Some(original);
+    d.tracks.set(0, std::sync::Arc::new(t));
+    assert_eq!(
+        d.validate(),
+        Err(ValidationError::DuplicateSlot(original.id.0))
+    );
+}
+
+#[test]
 fn m0_timeline_clips_move_into_the_first_scene() {
     let mut doc = default_project();
     let clip = first_clip(&doc);
