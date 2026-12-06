@@ -177,3 +177,134 @@ fn compiled_project_plays_through_the_engine() {
         "default project plays at a sane level: {peak}"
     );
 }
+
+fn effect(type_id: &str, params: &[(&str, f32)]) -> Device {
+    Device {
+        id: DeviceId::new(),
+        kind: DeviceKind::Builtin {
+            type_id: type_id.into(),
+            version: 1,
+        },
+        name: type_id.into(),
+        params: params.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+        enabled: true,
+    }
+}
+
+/// Peak output of the engine over one second of playback.
+fn play_peak(doc: &Arc<Document>) -> f32 {
+    let mut engine = create(EngineConfig::new(48_000.0));
+    let mut c = Compiler::new(48_000.0);
+    for m in c.compile(doc).messages {
+        engine.handle.send(m);
+    }
+    engine.handle.send(EngineMsg::Play);
+    let mut l = vec![0.0f32; 480];
+    let mut r = vec![0.0f32; 480];
+    let mut peak = 0.0f32;
+    for _ in 0..100 {
+        let mut outs: [&mut [f32]; 2] = [&mut l, &mut r];
+        engine.audio.process(&mut outs);
+        peak = l.iter().chain(r.iter()).fold(peak, |m, s| m.max(s.abs()));
+    }
+    peak
+}
+
+#[test]
+fn track_and_master_effects_process_the_audio() {
+    let mut h = History::new(default_project());
+    let track = ChainRef::Track(h.current().tracks[0].id);
+    let plain = play_peak(h.current());
+    // Utility gain 0 (normalized) is -36 dB.
+    let quiet = effect("musicer.utility", &[("gain", 0.0)]);
+    let quiet_id = quiet.id;
+    h.apply(
+        &Command::AddDevice {
+            chain: track,
+            device: quiet,
+            index: 1,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let on_track = play_peak(h.current());
+    assert!(
+        (on_track / plain - 0.0158).abs() < 0.005,
+        "{plain} {on_track}"
+    );
+
+    // Effects before the instrument hear nothing, and never get notes.
+    h.apply(
+        &Command::MoveDevice {
+            device: quiet_id,
+            index: 0,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        build_sequences(h.current()).tracks[0].target,
+        musicer_compiler::device_key(h.current().tracks[0].chain[1])
+    );
+    assert!((play_peak(h.current()) / plain - 1.0).abs() < 0.01);
+
+    let master = effect("musicer.utility", &[("gain", 0.0)]);
+    h.apply(
+        &Command::AddDevice {
+            chain: ChainRef::Master,
+            device: master.clone(),
+            index: 0,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!((play_peak(h.current()) / plain - 0.0158).abs() < 0.005);
+
+    // A bypassed device passes audio through.
+    h.apply(
+        &Command::SetDeviceEnabled {
+            device: master.id,
+            enabled: false,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!((play_peak(h.current()) / plain - 1.0).abs() < 0.01);
+}
+
+#[test]
+fn chain_edits_rebuild_the_plan_and_keep_parameters_live() {
+    let mut c = Compiler::new(48_000.0);
+    let mut h = History::new(default_project());
+    c.compile(h.current());
+    let rev = effect("musicer.reverb", &[]);
+    h.apply(
+        &Command::AddDevice {
+            chain: ChainRef::Master,
+            device: rev.clone(),
+            index: 0,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        kinds(&c.compile(h.current()).messages),
+        ["plan", "sequences"]
+    );
+    h.apply(
+        &Command::SetParam {
+            device: rev.id,
+            key: "out.mix".into(),
+            value: 0.8,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(kinds(&c.compile(h.current()).messages), ["param"]);
+}

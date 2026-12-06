@@ -548,12 +548,15 @@ fn full_polyphony_renders_faster_than_real_time() {
     ]);
     let events: Vec<Event> = (0..16).map(|i| on(i, 40 + 2 * i as u8)).collect();
     h.block(&events);
-    let start = std::time::Instant::now();
+    // Thread CPU time, so tests running alongside don't skew it.
+    let start = crate::fx::testing::thread_cpu_seconds();
     let blocks = (SR as usize) / BLOCK;
     h.run(blocks);
-    let ratio = start.elapsed().as_secs_f64();
+    let ratio = crate::fx::testing::thread_cpu_seconds() - start;
     assert_eq!(h.synth.active_voices(), 16);
-    assert!(ratio < 0.25, "one second of audio took {ratio:.3} s");
+    // About 0.2 s on a current desktop core; the margin absorbs slower
+    // machines and busy CI runners.
+    assert!(ratio < 0.4, "one second of audio took {ratio:.3} s");
 }
 
 #[test]

@@ -59,6 +59,26 @@ pub enum Command {
     SetMasterVolume {
         db: f32,
     },
+    /// Inserts a new device into a chain at `index` (clamped).
+    AddDevice {
+        chain: ChainRef,
+        device: Device,
+        index: usize,
+    },
+    /// Removes a device from whichever chain holds it.
+    RemoveDevice {
+        device: DeviceId,
+    },
+    /// Moves a device to `index` (clamped) within its chain.
+    MoveDevice {
+        device: DeviceId,
+        index: usize,
+    },
+    /// Turns a device on or off. An off device is bypassed.
+    SetDeviceEnabled {
+        device: DeviceId,
+        enabled: bool,
+    },
     /// Sets a normalized parameter value.
     SetParam {
         device: DeviceId,
@@ -125,6 +145,11 @@ impl Command {
             Command::SetTrackSolo { solo: true, .. } => "Solo track".into(),
             Command::SetTrackSolo { solo: false, .. } => "Unsolo track".into(),
             Command::SetMasterVolume { .. } => "Change master volume".into(),
+            Command::AddDevice { device, .. } => format!("Add {}", device.name),
+            Command::RemoveDevice { .. } => "Remove device".into(),
+            Command::MoveDevice { .. } => "Move device".into(),
+            Command::SetDeviceEnabled { enabled: true, .. } => "Turn device on".into(),
+            Command::SetDeviceEnabled { enabled: false, .. } => "Turn device off".into(),
             Command::SetParam { key, .. } => format!("Change {key}"),
             Command::AddNote { .. } => "Add note".into(),
             Command::RemoveNotes { notes, .. } if notes.len() == 1 => "Delete note".into(),
@@ -242,6 +267,36 @@ impl Command {
                 d.master.volume_db = check_db(*db)?;
                 Ok(d)
             }
+            Command::AddDevice {
+                chain,
+                device,
+                index,
+            } => {
+                if doc.devices.contains_key(&device.id) {
+                    return Err(CommandError::DuplicateId);
+                }
+                let mut d = update_chain(doc, *chain, |c| {
+                    c.insert((*index).min(c.len()), device.id);
+                })?;
+                d.devices.insert(device.id, Arc::new(device.clone()));
+                Ok(d)
+            }
+            Command::RemoveDevice { device } => {
+                let chain = doc.chain_of(*device).ok_or(CommandError::DeviceNotFound)?;
+                let mut d = update_chain(doc, chain, |c| c.retain(|x| x != device))?;
+                d.devices.remove(device);
+                Ok(d)
+            }
+            Command::MoveDevice { device, index } => {
+                let chain = doc.chain_of(*device).ok_or(CommandError::DeviceNotFound)?;
+                update_chain(doc, chain, |c| {
+                    c.retain(|x| x != device);
+                    c.insert((*index).min(c.len()), *device);
+                })
+            }
+            Command::SetDeviceEnabled { device, enabled } => {
+                update_device(doc, *device, |dev| dev.enabled = *enabled)
+            }
             Command::SetParam { device, key, value } => {
                 if !value.is_finite() {
                     return Err(CommandError::InvalidValue("parameter value"));
@@ -340,6 +395,21 @@ fn update_track(
     let mut d = doc.clone();
     d.tracks.set(idx, Arc::new(track));
     Ok(d)
+}
+
+fn update_chain(
+    doc: &Document,
+    chain: ChainRef,
+    f: impl FnOnce(&mut Vec<DeviceId>),
+) -> Result<Document, CommandError> {
+    match chain {
+        ChainRef::Track(t) => update_track(doc, t, |t| f(&mut t.chain)),
+        ChainRef::Master => {
+            let mut d = doc.clone();
+            f(&mut d.master_chain);
+            Ok(d)
+        }
+    }
 }
 
 fn update_device(

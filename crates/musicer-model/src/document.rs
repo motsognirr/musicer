@@ -19,6 +19,16 @@ pub struct Document {
     pub clips: imbl::OrdMap<ClipId, Arc<Clip>>,
     pub devices: imbl::OrdMap<DeviceId, Arc<Device>>,
     pub master: MixerState,
+    /// Effects on the sum of all tracks, before the master fader.
+    #[serde(default)]
+    pub master_chain: Vec<DeviceId>,
+}
+
+/// A device chain: a track's, or the master's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ChainRef {
+    Track(TrackId),
+    Master,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -159,6 +169,25 @@ impl Document {
 
     pub fn device(&self, id: DeviceId) -> Option<&Arc<Device>> {
         self.devices.get(&id)
+    }
+
+    /// The devices of a chain, in signal order.
+    pub fn chain(&self, chain: ChainRef) -> Option<&[DeviceId]> {
+        match chain {
+            ChainRef::Track(t) => self.track(t).map(|t| t.chain.as_slice()),
+            ChainRef::Master => Some(&self.master_chain),
+        }
+    }
+
+    /// The chain that holds `device`, if any.
+    pub fn chain_of(&self, device: DeviceId) -> Option<ChainRef> {
+        if self.master_chain.contains(&device) {
+            return Some(ChainRef::Master);
+        }
+        self.tracks
+            .iter()
+            .find(|t| t.chain.contains(&device))
+            .map(|t| ChainRef::Track(t.id))
     }
 
     /// True if any track is soloed.

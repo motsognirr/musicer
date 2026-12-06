@@ -13,7 +13,7 @@
 
 use musicer_engine::internal::{Metronome, TrackMixer};
 use musicer_engine::{EngineMsg, Node, RenderPlan, SeqNote, Sequences, TimeMaps, TrackSequence};
-use musicer_engine_api::{MAX_BLOCK, MeterSlot, NodeKey, ProcessConfig, Processor};
+use musicer_engine_api::{DeviceRole, MAX_BLOCK, MeterSlot, NodeKey, ProcessConfig, Processor};
 use musicer_model::{ClipContent, Device, DeviceKind, Document, MixerState, Track, TrackId};
 use musicer_time::MusicalTime;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,13 +31,22 @@ pub fn device_key(id: musicer_model::DeviceId) -> NodeKey {
     NodeKey::Device(id.0)
 }
 
-/// The instrument node that receives a track's notes, if any.
+/// The instrument node that receives a track's notes: its first enabled
+/// instrument, if any.
 pub fn instrument_key(doc: &Document, track: &Track) -> Option<NodeKey> {
     track
         .chain
         .iter()
-        .find(|d| doc.device(**d).is_some_and(|dev| dev.enabled))
+        .find(|d| {
+            doc.device(**d)
+                .is_some_and(|dev| dev.enabled && is_instrument(dev))
+        })
         .map(|d| device_key(*d))
+}
+
+fn is_instrument(dev: &Device) -> bool {
+    let DeviceKind::Builtin { type_id, .. } = &dev.kind;
+    musicer_devices::descriptor(type_id).is_some_and(|d| d.role == DeviceRole::Instrument)
 }
 
 /// A device slot in the graph: identity, type and whether it is enabled.
@@ -47,24 +56,21 @@ type DeviceShape = (musicer_model::DeviceId, DeviceKind, bool);
 #[derive(Clone, PartialEq, Debug)]
 struct GraphShape {
     tracks: Vec<(TrackId, Vec<DeviceShape>)>,
+    master: Vec<DeviceShape>,
 }
 
 impl GraphShape {
     fn of(doc: &Document) -> Self {
-        let tracks = doc
-            .tracks
-            .iter()
-            .map(|t| {
-                let devices = t
-                    .chain
-                    .iter()
-                    .filter_map(|d| doc.device(*d))
-                    .map(|d| (d.id, d.kind.clone(), d.enabled))
-                    .collect();
-                (t.id, devices)
-            })
-            .collect();
-        Self { tracks }
+        let chain = |ids: &[musicer_model::DeviceId]| {
+            ids.iter()
+                .filter_map(|d| doc.device(*d))
+                .map(|d| (d.id, d.kind.clone(), d.enabled))
+                .collect()
+        };
+        Self {
+            tracks: doc.tracks.iter().map(|t| (t.id, chain(&t.chain))).collect(),
+            master: chain(&doc.master_chain),
+        }
     }
 }
 
@@ -170,6 +176,35 @@ impl Compiler {
         Box::new(p)
     }
 
+    /// Appends a chain's enabled devices, each fed by the one before; the
+    /// first is fed by `inputs`. Returns the inputs of what follows.
+    fn chain_nodes(
+        &self,
+        doc: &Document,
+        chain: &[musicer_model::DeviceId],
+        inputs: Vec<usize>,
+        nodes: &mut Vec<Node>,
+    ) -> Vec<usize> {
+        let mut inputs = inputs;
+        for dev_id in chain {
+            let Some(dev) = doc.device(*dev_id).filter(|d| d.enabled) else {
+                continue;
+            };
+            let key = device_key(dev.id);
+            let node = if self.live_nodes.contains(&key) {
+                Node::carried(key, inputs.clone())
+            } else {
+                match self.new_processor(dev) {
+                    Some(p) => Node::new(key, p, inputs.clone()),
+                    None => continue,
+                }
+            };
+            nodes.push(node);
+            inputs = vec![nodes.len() - 1];
+        }
+        inputs
+    }
+
     fn build_plan(&mut self, doc: &Document) -> Box<RenderPlan> {
         let mut nodes: Vec<Node> = Vec::new();
         let mut track_outputs = Vec::new();
@@ -180,24 +215,7 @@ impl Compiler {
         let carried = |key: NodeKey, live: &BTreeSet<NodeKey>| live.contains(&key);
 
         for track in &doc.tracks {
-            let mut prev: Option<usize> = None;
-            for dev_id in &track.chain {
-                let Some(dev) = doc.device(*dev_id).filter(|d| d.enabled) else {
-                    continue;
-                };
-                let key = device_key(dev.id);
-                let inputs: Vec<usize> = prev.into_iter().collect();
-                let node = if carried(key, &self.live_nodes) {
-                    Node::carried(key, inputs)
-                } else {
-                    match self.new_processor(dev) {
-                        Some(p) => Node::new(key, p, inputs),
-                        None => continue,
-                    }
-                };
-                nodes.push(node);
-                prev = Some(nodes.len() - 1);
-            }
+            let prev = self.chain_nodes(doc, &track.chain, Vec::new(), &mut nodes);
             let key = NodeKey::TrackMixer(track.id.0);
             let meter = self
                 .meters
@@ -206,27 +224,27 @@ impl Compiler {
                 .cloned()
                 .unwrap_or_default();
             meters.tracks.insert(track.id, meter.clone());
-            let inputs: Vec<usize> = prev.into_iter().collect();
             let node = if carried(key, &self.live_nodes) {
-                Node::carried(key, inputs)
+                Node::carried(key, prev)
             } else {
                 Node::new(
                     key,
                     self.mixer(meter, &track.mixer, doc.track_audible(track)),
-                    inputs,
+                    prev,
                 )
             };
             nodes.push(node);
             track_outputs.push(nodes.len() - 1);
         }
 
+        let master_in = self.chain_nodes(doc, &doc.master_chain, track_outputs, &mut nodes);
         let master = if carried(NodeKey::Master, &self.live_nodes) {
-            Node::carried(NodeKey::Master, track_outputs)
+            Node::carried(NodeKey::Master, master_in)
         } else {
             Node::new(
                 NodeKey::Master,
                 self.mixer(meters.master.clone(), &doc.master, true),
-                track_outputs,
+                master_in,
             )
         };
         nodes.push(master);

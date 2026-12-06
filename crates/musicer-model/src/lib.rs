@@ -16,8 +16,8 @@ mod validate;
 
 pub use command::{Command, CommandError};
 pub use document::{
-    Clip, ClipContent, ClipInstance, Device, DeviceKind, Document, LoopRegion, MAX_DB, MIN_DB,
-    MixerState, Note, ProjectMeta, TimeMaps, Track, TrackKind,
+    ChainRef, Clip, ClipContent, ClipInstance, Device, DeviceKind, Document, LoopRegion, MAX_DB,
+    MIN_DB, MixerState, Note, ProjectMeta, TimeMaps, Track, TrackKind,
 };
 pub use history::{GestureId, History, HistoryEntry};
 pub use ids::{ClipId, ClipInstanceId, DeviceId, NoteId, TrackId};

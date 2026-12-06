@@ -1316,6 +1316,27 @@ Simplifications, to be lifted later:
 - **No presets or Character macros yet.** The preset system and the 30 factory presets come with step 8; macros come with racks in M3.
 - **Drift** is a fixed random offset per note (pitch and cutoff), not a slow wander.
 
+**Step 2, mixer basics and the core effects (§7.10), is implemented.** Volume, pan, mute and solo per track and a master fader came with M0. Step 2 adds device chains you can edit, on every track and on the master: add an effect from the device panel's **+ Effect** menu, turn devices on and off (off means bypassed), move them earlier or later, and remove them, all undoable. The master chain processes the sum of all tracks before the master fader. A track's notes go to its first enabled instrument, so effects never receive notes. Five effects:
+
+- **EQ**: eight bands of bell, low and high shelf, low and high cut (12, 24 or 48 dB/oct), notch, band-pass and tilt, each on both channels, mid, side, left or right, plus output gain. Bands are trapezoidal state-variable filters, so they can be swept while playing. The panel draws the response curve, and each band has a handle on it that sets frequency and gain when dragged.
+- **Compressor**: threshold, ratio, soft knee, attack, release, peak or RMS detection, stereo link, a high-pass filter on the detector, makeup (manual or automatic) and mix. The panel draws the transfer curve.
+- **Delay**: tempo-synced (1/64 to 2 bars, with dotted and triplet values) or free times up to 4 s, linked or separate left and right times, stereo or ping-pong, low and high cut and drive in the feedback path, wow, freeze, ducking, width, mix and output gain. A changed delay time crossfades to the new time in 50 ms instead of jumping.
+- **Reverb**: an eight-line feedback delay network with room, hall and plate modes, size, pre-delay, decay time (0.2–20 s), diffusion, modulation, freeze, input low cut, damping, early/late balance, width, mix and output gain.
+- **Utility**: gain (±36 dB), balance, width (0–400 %) with mono and mono bass below a crossover, channel mode (stereo, left, right, swap), phase invert per channel and a DC filter.
+
+Effects sleep once their input is silent and their tails have died away, so idle effects cost nothing. Together the five take under 3 % of one core at 48 kHz.
+
+Simplifications, to be lifted later:
+
+- **EQ** has 8 bands, not 24, and no dynamic bands, linear or natural phase, spectrum analyzer or band solo. The curve ignores each band's channel setting.
+- **Compressor** has no lookahead, character modes, external sidechain (M4) or gain-reduction display.
+- **Delay** has no separate tape mode: wow and drive cover it.
+- **Reverb** has no spring mode.
+- **No input gain, A/B or presets** on effects yet. Presets come with the preset system.
+- **Bypassing** a device rebuilds the render plan, and the device starts afresh when turned back on (a reverb's tail stops).
+- **No mix view** (§6.2.3) or sends yet: the track list holds the faders, and sends and returns come in M2.
+- **The master is not a track** (§8.4) yet: its fader is the document's `master` and its effects are `master_chain`. It becomes a track of kind `Master` with buses in M2.
+
 ### 11.3 Early spikes
 
 Recommended early spikes (before or during M0), each time-boxed to a few days:

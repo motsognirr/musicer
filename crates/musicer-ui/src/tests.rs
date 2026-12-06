@@ -160,3 +160,37 @@ fn every_view_renders() {
     h.app.selected_track = None;
     h.frame(Vec::new(), Modifiers::NONE);
 }
+
+#[test]
+fn every_effect_renders_on_tracks_and_the_master() {
+    use musicer_model::{ChainRef, Command};
+    let mut h = Harness::new();
+    let track = h.app.session.doc().tracks[0].id;
+    let effects: Vec<_> = musicer_devices::descriptors()
+        .iter()
+        .filter(|d| d.role == musicer_engine_api::DeviceRole::Effect)
+        .collect();
+    for (i, desc) in effects.iter().enumerate() {
+        for chain in [ChainRef::Track(track), ChainRef::Master] {
+            h.app.session.edit(Command::AddDevice {
+                chain,
+                device: crate::device_view::new_device(desc),
+                index: i + 1,
+            });
+        }
+    }
+    let n = effects.len();
+    h.wait_for("effects to be added", |a| {
+        a.session.doc().master_chain.len() == n
+    });
+    for master in [false, true] {
+        h.app.show_master = master;
+        h.frame(Vec::new(), Modifiers::NONE);
+        h.frame(Vec::new(), Modifiers::NONE);
+    }
+    // Removing one leaves the rest.
+    let first = h.app.session.doc().master_chain[0];
+    h.app.session.edit(Command::RemoveDevice { device: first });
+    h.wait_for("removal", |a| a.session.doc().master_chain.len() == n - 1);
+    h.frame(Vec::new(), Modifiers::NONE);
+}
