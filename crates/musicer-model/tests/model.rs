@@ -364,6 +364,28 @@ fn add_scene_rejects_duplicate_ids() {
 }
 
 #[test]
+fn add_track_rejects_duplicate_ids() {
+    let doc = default_project();
+    let (mut track, device) = instrument_track("x", [1, 2, 3], DEFAULT_INSTRUMENT, 1);
+    track.slots[0] = doc.tracks[0].slots[0];
+    let reused = Command::AddTrack {
+        track,
+        devices: vec![device],
+        clips: vec![],
+        index: 1,
+    };
+    assert_eq!(reused.apply(&doc).unwrap_err(), CommandError::DuplicateId);
+    let (track, device) = instrument_track("x", [1, 2, 3], DEFAULT_INSTRUMENT, 1);
+    let twice = Command::AddTrack {
+        track,
+        devices: vec![device.clone(), device],
+        clips: vec![],
+        index: 1,
+    };
+    assert_eq!(twice.apply(&doc).unwrap_err(), CommandError::DuplicateId);
+}
+
+#[test]
 fn m0_timeline_clips_move_into_the_first_scene() {
     let mut doc = default_project();
     let clip = first_clip(&doc);

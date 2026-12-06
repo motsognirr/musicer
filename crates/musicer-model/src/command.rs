@@ -272,9 +272,15 @@ impl Command {
                 clips,
                 index,
             } => {
+                let mut new_devices = std::collections::HashSet::new();
+                let mut new_clips = std::collections::HashSet::new();
                 if doc.track(track.id).is_some()
-                    || devices.iter().any(|x| doc.devices.contains_key(&x.id))
-                    || clips.iter().any(|x| doc.clips.contains_key(&x.id))
+                    || devices
+                        .iter()
+                        .any(|x| doc.devices.contains_key(&x.id) || !new_devices.insert(x.id))
+                    || clips
+                        .iter()
+                        .any(|x| doc.clips.contains_key(&x.id) || !new_clips.insert(x.id))
                 {
                     return Err(CommandError::DuplicateId);
                 }
@@ -293,6 +299,7 @@ impl Command {
                 check_slot_clips(&d, track.slots.iter().flatten())?;
                 let index = (*index).min(d.tracks.len());
                 d.tracks.insert(index, Arc::new(track));
+                check_unique_slots(&d)?;
                 Ok(d)
             }
             Command::RemoveTrack { track } => {
