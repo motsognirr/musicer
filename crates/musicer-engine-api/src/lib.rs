@@ -14,7 +14,7 @@ pub use descriptor::{
 pub use event::{Event, EventKind, MAX_EVENTS_PER_NODE, push_event};
 pub use live::{LiveEvent, LiveReceiver, LiveSender, live_channel};
 pub use processor::{ProcessConfig, ProcessContext, ProcessStatus, Processor, TransportInfo};
-pub use status::{EngineStatus, MeterSlot};
+pub use status::{EngineStatus, LaunchStatus, MeterSlot};
 
 /// Largest block the engine processes at once. Host buffers that are larger
 /// are split, so nothing ever needs to be reallocated on the audio thread.

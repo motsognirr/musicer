@@ -1,5 +1,6 @@
 //! The audio-thread side of the engine.
 
+use crate::launcher::ClipLauncher;
 use crate::plan::RenderPlan;
 use crate::sequence::{Segment, Sequencer, Sequences};
 use crate::{EngineMsg, MAX_ARMED, TimeMaps};
@@ -46,10 +47,14 @@ pub struct EngineAudio {
     sequences: Option<Box<Sequences>>,
     time: Box<TimeMaps>,
     sequencer: Sequencer,
+    launcher: ClipLauncher,
 
     playing: bool,
     sample_pos: i64,
+    /// Release timeline notes at the next block (stop, locate).
     release_pending: bool,
+    /// Release grid notes at the next block (stop).
+    launcher_release_pending: bool,
     loop_: LoopState,
     metronome: bool,
 
@@ -84,9 +89,11 @@ impl EngineAudio {
             sequences: None,
             time,
             sequencer: Sequencer::new(),
+            launcher: ClipLauncher::new(),
             playing: false,
             sample_pos: 0,
             release_pending: false,
+            launcher_release_pending: false,
             loop_: LoopState {
                 enabled: false,
                 start: MusicalTime::ZERO,
@@ -128,6 +135,7 @@ impl EngineAudio {
                         self.gc.retire(old);
                     }
                     self.sequencer.retain_targets(&new);
+                    self.launcher.retain_targets(&new);
                     self.live_notes.retain(|l| new.find(l.target).is_some());
                     self.plan = Some(new);
                 }
@@ -136,6 +144,16 @@ impl EngineAudio {
                         self.gc.retire(old);
                     }
                 }
+                EngineMsg::Launcher(l) => {
+                    if let Some(old) = self.launcher.swap(l) {
+                        self.gc.retire(old);
+                    }
+                }
+                EngineMsg::Launch {
+                    track,
+                    slot,
+                    quantize,
+                } => self.launcher.launch(track, slot, quantize, self.playing),
                 EngineMsg::TimeMaps(t) => {
                     let sr = self.sample_rate;
                     let at = self
@@ -166,13 +184,24 @@ impl EngineAudio {
                     self.loop_.end = end;
                     self.update_loop_samples();
                 }
-                EngineMsg::Play => self.playing = true,
+                EngineMsg::Play => {
+                    if !self.playing {
+                        let at = self
+                            .time
+                            .tempo
+                            .musical_at_sample(self.sample_pos as f64, self.sample_rate);
+                        self.launcher.on_play(at);
+                    }
+                    self.playing = true;
+                }
                 EngineMsg::Stop => {
                     if !self.playing {
                         self.sample_pos = 0;
                     }
                     self.playing = false;
                     self.release_pending = true;
+                    self.launcher.on_stop();
+                    self.launcher_release_pending = true;
                 }
                 EngineMsg::Locate(t) => {
                     self.sample_pos = self.time.tempo.sample_at(t, self.sample_rate).0;
@@ -281,6 +310,7 @@ impl EngineAudio {
             if self.playing {
                 self.sample_pos += frames as i64;
             }
+            self.launcher.publish(self.playing);
             return;
         };
         for (node, event) in self.pending.drain(..) {
@@ -292,11 +322,17 @@ impl EngineAudio {
             self.sequencer.release_all(plan, 0);
             self.release_pending = false;
         }
+        if self.launcher_release_pending {
+            self.launcher.release_all(plan, 0);
+            self.launcher_release_pending = false;
+        }
         self.sequencer.begin_block();
+        self.launcher.begin_block();
         if self.playing {
             Self::sequence(
                 plan,
                 &mut self.sequencer,
+                &mut self.launcher,
                 self.sequences.as_deref(),
                 &self.time,
                 &mut self.sample_pos,
@@ -314,6 +350,7 @@ impl EngineAudio {
         }
         plan.mix_outputs_into(&mut self.final_mix, frames);
         plan.clear_events();
+        self.launcher.publish(self.playing);
     }
 
     /// Emits events for one block of playback, splitting it at loop wraps.
@@ -321,6 +358,7 @@ impl EngineAudio {
     fn sequence(
         plan: &mut RenderPlan,
         sequencer: &mut Sequencer,
+        launcher: &mut ClipLauncher,
         sequences: Option<&Sequences>,
         time: &TimeMaps,
         sample_pos: &mut i64,
@@ -365,7 +403,10 @@ impl EngineAudio {
                     from,
                     to,
                 };
-                sequencer.segment(plan, sequences, time, sr, &seg, metronome);
+                launcher.segment(plan, time, sr, &seg);
+                sequencer.segment(plan, sequences, time, sr, &seg, metronome, &|t| {
+                    launcher.owns(t)
+                });
             }
             offset += len;
             *sample_pos += len as i64;
@@ -408,16 +449,22 @@ impl EngineAudio {
         s.playing.store(self.playing, Ordering::Relaxed);
         s.sample_position.store(self.sample_pos, Ordering::Relaxed);
         s.position_ticks.store(position.0, Ordering::Relaxed);
-        if self.sequencer.dropped > 0 {
-            s.dropped_events
-                .fetch_add(self.sequencer.dropped, Ordering::Relaxed);
+        let dropped = self.sequencer.dropped + self.launcher.dropped;
+        if dropped > 0 {
+            s.dropped_events.fetch_add(dropped, Ordering::Relaxed);
             self.sequencer.dropped = 0;
+            self.launcher.dropped = 0;
         }
     }
 
     /// Number of sequenced notes currently sounding (for tests and diagnostics).
     pub fn active_notes(&self) -> usize {
         self.sequencer.active_count()
+    }
+
+    /// Number of grid-clip notes currently sounding.
+    pub fn active_clip_notes(&self) -> usize {
+        self.launcher.active_count()
     }
 }
 

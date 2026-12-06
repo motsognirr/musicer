@@ -25,6 +25,12 @@ pub enum ValidationError {
     UnsortedNotes(u64),
     #[error("note {note:016x} in clip {clip:016x} is invalid")]
     BadNote { clip: u64, note: u64 },
+    #[error("duplicate scene ID {0:016x}")]
+    DuplicateScene(u64),
+    #[error("track {0:016x} does not have one slot per scene")]
+    SlotCount(u64),
+    #[error("a follow action on track {0:016x} is invalid")]
+    BadFollow(u64),
     #[error("map key does not match the entity's own ID")]
     KeyMismatch,
     #[error("loop end must be after loop start")]
@@ -39,6 +45,12 @@ impl Document {
     pub fn validate(&self) -> Result<(), ValidationError> {
         let mut track_ids = HashSet::new();
         let mut used_devices = HashSet::new();
+        let mut scene_ids = HashSet::new();
+        for s in &self.scenes {
+            if !scene_ids.insert(s.id) {
+                return Err(ValidationError::DuplicateScene(s.id.0));
+            }
+        }
         for t in &self.tracks {
             if !track_ids.insert(t.id) {
                 return Err(ValidationError::DuplicateTrack(t.id.0));
@@ -64,6 +76,22 @@ impl Document {
                 }
                 if c.length.0 <= 0 {
                     return Err(ValidationError::BadInstanceLength(c.id.0));
+                }
+            }
+            if t.slots.len() != self.scenes.len() {
+                return Err(ValidationError::SlotCount(t.id.0));
+            }
+            for s in t.slots.iter().flatten() {
+                if !self.clips.contains_key(&s.clip) {
+                    return Err(ValidationError::MissingClip {
+                        track: t.id.0,
+                        clip: s.clip.0,
+                    });
+                }
+                if let Some(f) = &s.launch.follow
+                    && (f.after_loops == 0 || !(0.0..=1.0).contains(&f.chance))
+                {
+                    return Err(ValidationError::BadFollow(t.id.0));
                 }
             }
             if t.clips.windows(2).any(|w| w[1].start < w[0].start) {

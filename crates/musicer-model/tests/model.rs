@@ -1,4 +1,6 @@
-use musicer_model::template::{DEFAULT_INSTRUMENT, default_project, instrument_track};
+use musicer_model::template::{
+    DEFAULT_INSTRUMENT, DEFAULT_SCENES, default_project, empty_clip, instrument_track,
+};
 use musicer_model::*;
 use musicer_time::{MusicalTime, TimeSignature};
 use proptest::prelude::*;
@@ -8,7 +10,11 @@ fn first_track(doc: &Document) -> TrackId {
 }
 
 fn first_clip(doc: &Document) -> ClipId {
-    doc.tracks[0].clips[0].clip
+    doc.tracks[0].slots[0].unwrap().clip
+}
+
+fn scene(doc: &Document, i: usize) -> SceneId {
+    doc.scenes[i].id
 }
 
 fn first_device(doc: &Document) -> DeviceId {
@@ -116,23 +122,233 @@ fn invalid_commands_are_rejected() {
 #[test]
 fn add_and_remove_track() {
     let doc = default_project();
-    let (track, device, clip) =
-        instrument_track("Bass", [1, 2, 3], DEFAULT_INSTRUMENT, MusicalTime::beats(4));
+    let (mut track, device) = instrument_track("Bass", [1, 2, 3], DEFAULT_INSTRUMENT, 2);
+    let clip = empty_clip("Bass", MusicalTime::beats(4));
+    track.slots[1] = Some(SlotClip::new(clip.id));
     let tid = track.id;
     let cmd = Command::AddTrack {
         track,
         devices: vec![device.clone()],
-        clips: vec![clip],
+        clips: vec![clip.clone()],
         index: 99,
     };
     let d = cmd.apply(&doc).unwrap();
     d.validate().unwrap();
     assert_eq!(d.tracks.len(), 2);
+    assert_eq!(
+        d.tracks[1].slots.len(),
+        DEFAULT_SCENES,
+        "padded to the scenes"
+    );
     assert_eq!(cmd.apply(&d).unwrap_err(), CommandError::DuplicateId);
     let d = Command::RemoveTrack { track: tid }.apply(&d).unwrap();
     d.validate().unwrap();
     assert_eq!(d, doc);
     assert!(!d.devices.contains_key(&device.id));
+    assert!(!d.clips.contains_key(&clip.id), "its grid clips go with it");
+}
+
+#[test]
+fn grid_cells_create_move_and_delete_clips() {
+    let doc = default_project();
+    let t = first_track(&doc);
+    let (s0, s2) = (scene(&doc, 0), scene(&doc, 2));
+    let clip = empty_clip("New", MusicalTime::beats(4));
+    let slot = SlotClip::new(clip.id);
+    let d = Command::SetSlot {
+        track: t,
+        scene: s2,
+        slot: Some(slot),
+        clip: Some(clip.clone()),
+    }
+    .apply(&doc)
+    .unwrap();
+    d.validate().unwrap();
+    assert_eq!(d.slot(t, s2), Some(&slot));
+
+    // Moving onto an occupied cell replaces it; the replaced content goes.
+    let old = first_clip(&d);
+    let d = Command::MoveSlot {
+        track: t,
+        scene: s2,
+        to_track: t,
+        to_scene: s0,
+    }
+    .apply(&d)
+    .unwrap();
+    d.validate().unwrap();
+    assert_eq!(d.slot(t, s0), Some(&slot));
+    assert_eq!(d.slot(t, s2), None);
+    assert!(!d.clips.contains_key(&old));
+
+    // An empty cell can't be moved; deleting removes the content.
+    assert_eq!(
+        Command::MoveSlot {
+            track: t,
+            scene: s2,
+            to_track: t,
+            to_scene: s0
+        }
+        .apply(&d)
+        .unwrap_err(),
+        CommandError::EmptySlot
+    );
+    let d = Command::SetSlot {
+        track: t,
+        scene: s0,
+        slot: None,
+        clip: None,
+    }
+    .apply(&d)
+    .unwrap();
+    d.validate().unwrap();
+    assert!(d.clips.is_empty());
+}
+
+#[test]
+fn linked_cells_share_content_until_the_last_one_goes() {
+    let doc = default_project();
+    let t = first_track(&doc);
+    let clip = first_clip(&doc);
+    let d = Command::SetSlot {
+        track: t,
+        scene: scene(&doc, 1),
+        slot: Some(SlotClip::new(clip)),
+        clip: None,
+    }
+    .apply(&doc)
+    .unwrap();
+    let d = Command::SetSlot {
+        track: t,
+        scene: scene(&doc, 0),
+        slot: None,
+        clip: None,
+    }
+    .apply(&d)
+    .unwrap();
+    assert!(d.clips.contains_key(&clip), "still used by scene 2");
+    let d = Command::RemoveScene {
+        scene: scene(&doc, 1),
+    }
+    .apply(&d)
+    .unwrap();
+    d.validate().unwrap();
+    assert!(!d.clips.contains_key(&clip));
+    assert_eq!(d.scenes.len(), DEFAULT_SCENES - 1);
+    assert_eq!(d.tracks[0].slots.len(), DEFAULT_SCENES - 1);
+}
+
+#[test]
+fn add_scene_inserts_a_row_with_its_clips() {
+    let doc = default_project();
+    let t = first_track(&doc);
+    let copy = doc.clips[&first_clip(&doc)].duplicate();
+    let slot = SlotClip::new(copy.id);
+    let new = Scene::new("Chorus");
+    let d = Command::AddScene {
+        scene: new.clone(),
+        index: 1,
+        slots: vec![(t, slot)],
+        clips: vec![copy.clone()],
+    }
+    .apply(&doc)
+    .unwrap();
+    d.validate().unwrap();
+    assert_eq!(d.scenes[1].name, "Chorus");
+    assert_eq!(d.tracks[0].slots[1], Some(slot));
+    assert_eq!(d.tracks[0].slots.len(), DEFAULT_SCENES + 1);
+    // The copy has its own IDs.
+    let ClipContent::Notes(a) = &doc.clips[&first_clip(&doc)].content;
+    let ClipContent::Notes(b) = &d.clips[&copy.id].content;
+    assert_eq!(a.len(), b.len());
+    assert!(
+        a.iter()
+            .zip(b)
+            .all(|(x, y)| x.id != y.id && x.pitch == y.pitch)
+    );
+
+    let renamed = Command::RenameScene {
+        scene: new.id,
+        name: "Verse".into(),
+    }
+    .apply(&d)
+    .unwrap();
+    assert_eq!(renamed.scenes[1].name, "Verse");
+}
+
+#[test]
+fn launch_settings_are_checked() {
+    let doc = default_project();
+    let t = first_track(&doc);
+    let s0 = scene(&doc, 0);
+    let mut launch = LaunchSettings {
+        quantize: Some(LaunchQuantize::Quarter),
+        follow: Some(FollowAction {
+            action: FollowKind::Random,
+            after_loops: 2,
+            chance: 0.5,
+        }),
+    };
+    let d = Command::SetLaunchSettings {
+        track: t,
+        scene: s0,
+        launch,
+    }
+    .apply(&doc)
+    .unwrap();
+    assert_eq!(d.slot(t, s0).unwrap().launch, launch);
+    launch.follow.as_mut().unwrap().after_loops = 0;
+    assert!(
+        Command::SetLaunchSettings {
+            track: t,
+            scene: s0,
+            launch
+        }
+        .apply(&doc)
+        .is_err()
+    );
+    assert_eq!(
+        Command::SetLaunchSettings {
+            track: t,
+            scene: scene(&doc, 3),
+            launch: LaunchSettings::default()
+        }
+        .apply(&doc)
+        .unwrap_err(),
+        CommandError::EmptySlot
+    );
+    let d = Command::SetLaunchQuantize {
+        quantize: LaunchQuantize::TwoBars,
+    }
+    .apply(&doc)
+    .unwrap();
+    assert_eq!(
+        d.launch_quantize.grid(TimeSignature::FOUR_FOUR),
+        MusicalTime::beats(8)
+    );
+}
+
+#[test]
+fn m0_timeline_clips_move_into_the_first_scene() {
+    let mut doc = default_project();
+    let clip = first_clip(&doc);
+    doc.scenes = imbl::Vector::new();
+    let mut t = (*doc.tracks[0]).clone();
+    t.slots.clear();
+    t.clips = vec![ClipInstance {
+        id: ClipInstanceId::new(),
+        clip,
+        start: MusicalTime::ZERO,
+        length: MusicalTime::beats(16),
+        offset: MusicalTime::ZERO,
+        looped: true,
+    }];
+    doc.tracks.set(0, std::sync::Arc::new(t));
+    let d = musicer_model::migrate::timeline_to_scenes(doc);
+    d.validate().unwrap();
+    assert_eq!(d.scenes.len(), DEFAULT_SCENES);
+    assert_eq!(d.tracks[0].slots[0].unwrap().clip, clip);
+    assert!(d.tracks[0].clips.is_empty());
 }
 
 #[test]

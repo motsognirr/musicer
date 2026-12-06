@@ -17,7 +17,7 @@ use musicer_compiler::{Compiler, MeterMap, instrument_key};
 use musicer_core::gc::GcThread;
 use musicer_engine::{EngineConfig, EngineHandle, EngineMsg, MAX_ARMED};
 use musicer_engine_api::{EngineStatus, LiveEvent, LiveSender};
-use musicer_model::{Command, Document, GestureId, History, TrackId};
+use musicer_model::{Command, Document, GestureId, History, LaunchQuantize, SceneId, TrackId};
 use musicer_time::MusicalTime;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -42,6 +42,19 @@ pub enum SessionCmd {
     TogglePlay,
     Locate(MusicalTime),
     SetMetronome(bool),
+    /// Launches the clip in a grid cell at its launch quantization; an
+    /// empty cell stops the track. Starts the transport if it is stopped.
+    LaunchSlot {
+        track: TrackId,
+        scene: SceneId,
+    },
+    /// Launches a scene's row: each track plays its cell, and tracks with
+    /// an empty cell stop. Starts the transport if it is stopped.
+    LaunchScene(SceneId),
+    /// Stops a track's grid clip at the next launch point.
+    StopTrack(TrackId),
+    /// Stops every grid clip at the next launch point.
+    StopAllClips,
     /// Tracks that receive live notes.
     SetArmed(Vec<TrackId>),
     /// Saves to the given folder, or to the current one.
@@ -338,6 +351,8 @@ struct ModelThread {
     armed: Vec<TrackId>,
     armed_keys: [Option<musicer_engine_api::NodeKey>; MAX_ARMED],
     metronome: bool,
+    /// Launches wait until the engine has the grid they refer to.
+    after_sync: Vec<EngineMsg>,
 }
 
 impl ModelThread {
@@ -359,7 +374,9 @@ impl ModelThread {
             armed: Vec::new(),
             armed_keys: [None; MAX_ARMED],
             metronome: false,
+            after_sync: Vec::new(),
         };
+        m.cue_first_scene();
         m.sync_engine();
         m
     }
@@ -403,33 +420,60 @@ impl ModelThread {
             SessionCmd::Redo => {
                 self.history.redo();
             }
-            SessionCmd::Play => {
-                self.engine.send(EngineMsg::Play);
-            }
-            SessionCmd::Stop => {
-                self.engine.send(EngineMsg::Stop);
-            }
+            // Transport messages queue behind launches, so a launch and a
+            // play in one batch reach the engine in the order they were made.
+            SessionCmd::Play => self.after_sync.push(EngineMsg::Play),
+            SessionCmd::Stop => self.after_sync.push(EngineMsg::Stop),
             SessionCmd::TogglePlay => {
                 let playing = self
                     .engine
                     .status()
                     .playing
                     .load(std::sync::atomic::Ordering::Relaxed);
-                self.engine.send(if playing {
+                self.after_sync.push(if playing {
                     EngineMsg::Stop
                 } else {
                     EngineMsg::Play
                 });
             }
-            SessionCmd::Locate(t) => {
-                self.engine.send(EngineMsg::Locate(t));
-            }
+            SessionCmd::Locate(t) => self.after_sync.push(EngineMsg::Locate(t)),
             SessionCmd::SetMetronome(on) => {
                 self.metronome = on;
                 self.shared
                     .metronome
                     .store(on, std::sync::atomic::Ordering::Relaxed);
                 self.engine.send(EngineMsg::SetMetronome(on));
+            }
+            SessionCmd::LaunchSlot { track, scene } => {
+                let doc = self.history.current().clone();
+                if doc.track(track).is_some() && doc.scene_index(scene).is_some() {
+                    let slot = doc.slot(track, scene);
+                    let q = slot
+                        .and_then(|s| s.launch.quantize)
+                        .unwrap_or(doc.launch_quantize);
+                    self.launch(&doc, track, slot.map(|s| s.id.0), q);
+                    self.start_transport();
+                }
+            }
+            SessionCmd::LaunchScene(scene) => {
+                let doc = self.history.current().clone();
+                if doc.scene_index(scene).is_some() {
+                    for t in &doc.tracks {
+                        let slot = doc.slot(t.id, scene).map(|s| s.id.0);
+                        self.launch(&doc, t.id, slot, doc.launch_quantize);
+                    }
+                    self.start_transport();
+                }
+            }
+            SessionCmd::StopTrack(track) => {
+                let doc = self.history.current().clone();
+                self.launch(&doc, track, None, doc.launch_quantize);
+            }
+            SessionCmd::StopAllClips => {
+                let doc = self.history.current().clone();
+                for t in &doc.tracks {
+                    self.launch(&doc, t.id, None, doc.launch_quantize);
+                }
             }
             SessionCmd::SetArmed(tracks) => self.armed = tracks,
             SessionCmd::Save(path) => self.save(path),
@@ -451,11 +495,46 @@ impl ModelThread {
     }
 
     fn replace_document(&mut self, doc: Document, path: Option<PathBuf>) {
+        self.after_sync.clear();
         self.engine.send(EngineMsg::Stop);
         self.engine.send(EngineMsg::Locate(MusicalTime::ZERO));
         self.history = History::new(doc);
         self.saved = self.history.current().clone();
         self.path = path;
+        self.cue_first_scene();
+    }
+
+    /// Queues a launch (or a stop, with `slot: None`) for after the next sync.
+    fn launch(&mut self, doc: &Document, track: TrackId, slot: Option<u64>, q: LaunchQuantize) {
+        let signature = doc.time.signature.signature_at(MusicalTime::ZERO);
+        self.after_sync.push(EngineMsg::Launch {
+            track: track.0,
+            slot,
+            quantize: q.grid(signature),
+        });
+    }
+
+    fn start_transport(&mut self) {
+        let playing = self
+            .engine
+            .status()
+            .playing
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if !playing {
+            self.after_sync.push(EngineMsg::Play);
+        }
+    }
+
+    /// A project opens with its first scene cued, so play starts it.
+    fn cue_first_scene(&mut self) {
+        let doc = self.history.current().clone();
+        let Some(scene) = doc.scenes.front().map(|s| s.id) else {
+            return;
+        };
+        for t in &doc.tracks {
+            let slot = doc.slot(t.id, scene).map(|s| s.id.0);
+            self.launch(&doc, t.id, slot, LaunchQuantize::None);
+        }
     }
 
     fn save(&mut self, path: Option<PathBuf>) {
@@ -488,6 +567,11 @@ impl ModelThread {
         }
         if let Some(meters) = compiled.meters {
             self.shared.meters.store(Arc::new(meters));
+        }
+        for m in self.after_sync.drain(..) {
+            if !self.engine.send(m) {
+                tracing::error!("audio engine is not responding; a launch was dropped");
+            }
         }
         let mut keys = [None; MAX_ARMED];
         let resolved = self

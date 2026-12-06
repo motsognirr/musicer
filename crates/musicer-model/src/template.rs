@@ -1,7 +1,8 @@
 //! Default project and track templates (spec §6.5.6).
 
 use crate::document::*;
-use crate::ids::{ClipId, ClipInstanceId, DeviceId, NoteId, TrackId};
+use crate::ids::{ClipId, DeviceId, NoteId, TrackId};
+use crate::launch::{LaunchQuantize, Scene, SlotClip};
 use musicer_time::{MusicalTime, TempoMap, TimeSignature, TimeSignatureMap};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -21,13 +22,16 @@ pub const TRACK_COLORS: [[u8; 3]; 8] = [
     [0xD0, 0x6C, 0xB8],
 ];
 
-/// An instrument track with one device and one looped, empty clip.
+/// Scenes in a new project.
+pub const DEFAULT_SCENES: usize = 8;
+
+/// An instrument track with one device and `scenes` empty grid cells.
 pub fn instrument_track(
     name: &str,
     color: [u8; 3],
     instrument_type: &str,
-    clip_length: MusicalTime,
-) -> (Track, Device, Clip) {
+    scenes: usize,
+) -> (Track, Device) {
     let device = Device {
         id: DeviceId::new(),
         kind: DeviceKind::Builtin {
@@ -37,12 +41,6 @@ pub fn instrument_track(
         name: name.to_owned(),
         params: BTreeMap::new(),
         enabled: true,
-    };
-    let clip = Clip {
-        id: ClipId::new(),
-        name: name.to_owned(),
-        length: clip_length,
-        content: ClipContent::Notes(Vec::new()),
     };
     let track = Track {
         id: TrackId::new(),
@@ -54,24 +52,40 @@ pub fn instrument_track(
             volume_db: -6.0,
             ..MixerState::default()
         },
-        clips: vec![ClipInstance {
-            id: ClipInstanceId::new(),
-            clip: clip.id,
-            start: MusicalTime::ZERO,
-            length: clip_length,
-            offset: MusicalTime::ZERO,
-            looped: true,
-        }],
+        clips: Vec::new(),
+        slots: vec![None; scenes],
     };
-    (track, device, clip)
+    (track, device)
 }
 
-/// A new project: 120 BPM, 4/4, a 4-bar loop and one instrument track with
-/// a short pattern so pressing play makes sound immediately.
+/// An empty note clip.
+pub fn empty_clip(name: &str, length: MusicalTime) -> Clip {
+    Clip {
+        id: ClipId::new(),
+        name: name.to_owned(),
+        length,
+        content: ClipContent::Notes(Vec::new()),
+    }
+}
+
+/// `count` unnamed scenes.
+pub fn scenes(count: usize) -> imbl::Vector<Arc<Scene>> {
+    (0..count).map(|_| Arc::new(Scene::new(""))).collect()
+}
+
+/// A new project: 120 BPM, 4/4, eight scenes and one instrument track with
+/// a short pattern in the first scene, which opening a project cues, so
+/// pressing play makes sound immediately.
 pub fn default_project() -> Document {
     let bars = MusicalTime::beats(16);
-    let (track, device, mut clip) =
-        instrument_track("Analog", TRACK_COLORS[5], DEFAULT_INSTRUMENT, bars);
+    let (mut track, device) = instrument_track(
+        "Analog",
+        TRACK_COLORS[5],
+        DEFAULT_INSTRUMENT,
+        DEFAULT_SCENES,
+    );
+    let mut clip = empty_clip("Analog", bars);
+    track.slots[0] = Some(SlotClip::new(clip.id));
     let ClipContent::Notes(notes) = &mut clip.content;
     // A-minor arpeggio, one note per eighth for the first bar.
     let eighth = MusicalTime::fraction(1, 8);
@@ -101,6 +115,8 @@ pub fn default_project() -> Document {
             end: bars,
         },
         tracks: imbl::Vector::new(),
+        scenes: scenes(DEFAULT_SCENES),
+        launch_quantize: LaunchQuantize::default(),
         clips: imbl::OrdMap::new(),
         devices: imbl::OrdMap::new(),
         master: MixerState::default(),

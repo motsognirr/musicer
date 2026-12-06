@@ -63,6 +63,15 @@ pub(crate) struct Segment {
     pub to: MusicalTime,
 }
 
+impl Segment {
+    /// The block offset of musical time `t`, clamped to the segment.
+    pub(crate) fn offset_of(&self, time: &TimeMaps, sample_rate: f64, t: MusicalTime) -> u32 {
+        let last = (self.len - 1) as i64;
+        let s = time.tempo.sample_at_f64(t, sample_rate).round() as i64 - self.start_sample;
+        self.offset + s.clamp(0, last) as u32
+    }
+}
+
 impl Sequencer {
     pub(crate) fn new() -> Self {
         Self {
@@ -101,6 +110,9 @@ impl Sequencer {
         self.active.len()
     }
 
+    /// Emits timeline events for one segment. Tracks for which `silenced`
+    /// is true (they play a grid clip) start no new notes.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn segment(
         &mut self,
         plan: &mut RenderPlan,
@@ -109,15 +121,15 @@ impl Sequencer {
         sample_rate: f64,
         seg: &Segment,
         metronome: bool,
+        silenced: &dyn Fn(NodeKey) -> bool,
     ) {
-        let last = (seg.len - 1) as i64;
-        let offset_of = |t: MusicalTime| -> u32 {
-            let s = time.tempo.sample_at_f64(t, sample_rate).round() as i64 - seg.start_sample;
-            seg.offset + s.clamp(0, last) as u32
-        };
+        let offset_of = |t: MusicalTime| seg.offset_of(time, sample_rate, t);
 
         if let Some(seqs) = sequences {
             for track in &seqs.tracks {
+                if silenced(track.target) {
+                    continue;
+                }
                 let Some(node) = plan.find(track.target) else {
                     continue;
                 };

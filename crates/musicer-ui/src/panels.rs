@@ -1,11 +1,11 @@
 //! Menu, transport bar, track list, device panel, status line and dialogs.
 
-use crate::app::{AfterDiscard, Dialog, MusicerApp};
+use crate::app::{AfterDiscard, Dialog, MusicerApp, Rename};
 use crate::theme;
 use crate::widgets::meter;
 use egui::{Align, Button, Color32, DragValue, Id, Layout, RichText, Slider};
 use musicer_model::template::{DEFAULT_INSTRUMENT, TRACK_COLORS, instrument_track};
-use musicer_model::{Command, LoopRegion, MAX_DB, MIN_DB};
+use musicer_model::{Command, LaunchQuantize, LoopRegion, MAX_DB, MIN_DB};
 use musicer_session::SessionCmd;
 use musicer_time::{MusicalTime, TimeSignature};
 use std::path::PathBuf;
@@ -172,6 +172,26 @@ impl MusicerApp {
                 ui.label(format!("/ {}", sig.denominator));
 
                 ui.separator();
+                let mut q = doc.launch_quantize;
+                let r = egui::ComboBox::from_id_salt("launch-quantize")
+                    .width(70.0)
+                    .selected_text(q.label())
+                    .show_ui(ui, |ui| {
+                        for option in LaunchQuantize::ALL {
+                            ui.selectable_value(&mut q, option, option.label());
+                        }
+                    })
+                    .response;
+                self.hint(
+                    &r,
+                    "Launch quantization: launched clips and scenes wait for the next multiple of this",
+                );
+                if q != doc.launch_quantize {
+                    self.session
+                        .edit(Command::SetLaunchQuantize { quantize: q });
+                }
+
+                ui.separator();
                 let pm = ui.add(
                     Button::new(RichText::new("⌨ Play mode").strong())
                         .selected(self.play_mode)
@@ -277,18 +297,18 @@ impl MusicerApp {
                         if add.clicked() {
                             let n = doc.tracks.len();
                             let name = format!("Analog {}", n + 1);
-                            let (track, device, clip) = instrument_track(
+                            let (track, device) = instrument_track(
                                 &name,
                                 TRACK_COLORS[n % TRACK_COLORS.len()],
                                 DEFAULT_INSTRUMENT,
-                                MusicalTime::beats(16),
+                                doc.scenes.len(),
                             );
                             self.selected_track = Some(track.id);
                             self.show_master = false;
                             self.session.edit(Command::AddTrack {
                                 track,
                                 devices: vec![device],
-                                clips: vec![clip],
+                                clips: vec![],
                                 index: n,
                             });
                         }
@@ -562,6 +582,35 @@ impl MusicerApp {
                     None => {}
                 }
             }
+            Dialog::Rename { what, mut name } => {
+                egui::Modal::new(Id::unique("rename")).show(&ctx, |ui| {
+                    ui.heading(match what {
+                        Rename::Clip(_) => "Rename clip",
+                        Rename::Scene(_) => "Rename scene",
+                    });
+                    let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(320.0));
+                    r.request_focus();
+                    ui.horizontal(|ui| {
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if ui.button("Rename").clicked() || enter {
+                            let name = name.trim().to_owned();
+                            self.session.edit(match what {
+                                Rename::Clip(clip) => Command::RenameClip { clip, name },
+                                Rename::Scene(scene) => Command::RenameScene { scene, name },
+                            });
+                            close = true;
+                        }
+                        if ui.button("Cancel").clicked()
+                            || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                        {
+                            close = true;
+                        }
+                    });
+                });
+                if !close {
+                    self.dialog = Some(Dialog::Rename { what, name });
+                }
+            }
             Dialog::Shortcuts => {
                 egui::Modal::new(Id::unique("shortcuts")).show(&ctx, |ui| {
                     ui.heading("Keyboard shortcuts");
@@ -605,6 +654,9 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("← →", "Octave down / up (play mode)"),
     ("↓ ↑", "Velocity down / up (play mode)"),
     ("Shift (hold)", "Sustain (play mode)"),
+    ("Enter", "Launch the selected clip"),
+    ("Delete", "Delete the selected clip"),
+    ("Ctrl+D", "Duplicate the selected clip"),
     ("L / Alt+L", "Loop on/off"),
     ("M / Alt+M", "Metronome on/off"),
     ("0 / Alt+0", "Mute selected track"),

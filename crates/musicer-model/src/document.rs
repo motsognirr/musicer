@@ -1,4 +1,5 @@
-use crate::ids::{ClipId, ClipInstanceId, DeviceId, NoteId, TrackId};
+use crate::ids::{ClipId, ClipInstanceId, DeviceId, NoteId, SceneId, TrackId};
+use crate::launch::{LaunchQuantize, Scene, SlotClip};
 use musicer_time::{MusicalTime, TempoMap, TimeSignatureMap};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -16,6 +17,12 @@ pub struct Document {
     pub time: Arc<TimeMaps>,
     pub loop_region: LoopRegion,
     pub tracks: imbl::Vector<Arc<Track>>,
+    /// Rows of the sketch grid. Every track has one slot per scene.
+    #[serde(default)]
+    pub scenes: imbl::Vector<Arc<Scene>>,
+    /// Launch quantization for clips that don't set their own.
+    #[serde(default)]
+    pub launch_quantize: LaunchQuantize,
     pub clips: imbl::OrdMap<ClipId, Arc<Clip>>,
     pub devices: imbl::OrdMap<DeviceId, Arc<Device>>,
     pub master: MixerState,
@@ -63,8 +70,12 @@ pub struct Track {
     /// Devices in signal order.
     pub chain: Vec<DeviceId>,
     pub mixer: MixerState,
-    /// Clip placements on the timeline, sorted by start.
+    /// Clip placements on the timeline, sorted by start. A track whose
+    /// sketch-grid clip is playing ignores its timeline.
     pub clips: Vec<ClipInstance>,
+    /// Sketch-grid cells, one per scene in scene order.
+    #[serde(default)]
+    pub slots: Vec<Option<SlotClip>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -128,6 +139,19 @@ pub struct Note {
     pub muted: bool,
 }
 
+impl Clip {
+    /// A copy with new IDs for the clip and its notes.
+    pub fn duplicate(&self) -> Clip {
+        let mut c = self.clone();
+        c.id = ClipId::new();
+        let ClipContent::Notes(notes) = &mut c.content;
+        for n in notes.iter_mut() {
+            n.id = NoteId::new();
+        }
+        c
+    }
+}
+
 impl Note {
     pub fn end(&self) -> MusicalTime {
         self.start + self.length
@@ -188,6 +212,24 @@ impl Document {
             .iter()
             .find(|t| t.chain.contains(&device))
             .map(|t| ChainRef::Track(t.id))
+    }
+
+    pub fn scene_index(&self, id: SceneId) -> Option<usize> {
+        self.scenes.iter().position(|s| s.id == id)
+    }
+
+    /// The clip in a sketch-grid cell.
+    pub fn slot(&self, track: TrackId, scene: SceneId) -> Option<&SlotClip> {
+        let i = self.scene_index(scene)?;
+        self.track(track)?.slots.get(i)?.as_ref()
+    }
+
+    /// Whether a timeline placement or a grid cell refers to `clip`.
+    pub fn clip_in_use(&self, clip: ClipId) -> bool {
+        self.tracks.iter().any(|t| {
+            t.clips.iter().any(|c| c.clip == clip)
+                || t.slots.iter().flatten().any(|s| s.clip == clip)
+        })
     }
 
     /// True if any track is soloed.

@@ -1890,7 +1890,9 @@ dependencies = [
 name = "musicer-project"
 version = "0.1.0"
 dependencies = [
+ "imbl",
  "musicer-model",
+ "musicer-time",
  "ron",
  "serde",
  "serde_json",

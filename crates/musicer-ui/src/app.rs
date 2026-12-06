@@ -1,8 +1,9 @@
+use crate::sketch::Cell;
 use crate::widgets::MeterValue;
 use egui::{Id, Response};
 use musicer_engine_api::LiveEvent;
 use musicer_midi::ComputerKeyboard;
-use musicer_model::{GestureId, TrackId};
+use musicer_model::{ClipId, Document, GestureId, SceneId, SlotClip, TrackId};
 use musicer_session::{Notice, NoticeLevel, Session, SessionCmd};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,12 +17,20 @@ pub(crate) enum AfterDiscard {
     Quit,
 }
 
+/// What a rename dialog renames.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Rename {
+    Clip(ClipId),
+    Scene(SceneId),
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Dialog {
     SaveAs { path: String },
     Open { path: String },
     ConfirmDiscard(AfterDiscard),
     Shortcuts,
+    Rename { what: Rename, name: String },
 }
 
 impl Dialog {
@@ -40,6 +49,9 @@ impl Dialog {
 pub struct MusicerApp {
     pub(crate) session: Session,
     pub(crate) selected_track: Option<TrackId>,
+    /// The selected grid cell. The note editor shows its clip when it is on
+    /// the selected track.
+    pub(crate) selected_cell: Option<Cell>,
     /// The device panel shows the master chain instead of the track's.
     pub(crate) show_master: bool,
     armed: Vec<TrackId>,
@@ -82,6 +94,7 @@ impl MusicerApp {
         Self {
             session,
             selected_track: first,
+            selected_cell: None,
             show_master: false,
             armed: Vec::new(),
             play_mode: true,
@@ -186,12 +199,47 @@ impl MusicerApp {
         self.release_all_live();
         self.session.send(SessionCmd::New);
         self.selected_track = None;
+        self.selected_cell = None;
+    }
+
+    /// The clip the note editor shows: the selected cell's, if it is on
+    /// the selected track, otherwise that track's topmost clip.
+    pub(crate) fn editor_clip(&self, doc: &Document) -> Option<(Cell, SlotClip)> {
+        let track = doc.track(self.selected_track?)?;
+        if let Some(cell) = self.selected_cell
+            && cell.track == track.id
+            && let Some(slot) = doc.slot(cell.track, cell.scene)
+        {
+            return Some((cell, *slot));
+        }
+        doc.scenes
+            .iter()
+            .zip(&track.slots)
+            .find_map(|(scene, slot)| {
+                slot.map(|s| {
+                    (
+                        Cell {
+                            track: track.id,
+                            scene: scene.id,
+                        },
+                        s,
+                    )
+                })
+            })
     }
 
     fn sync_selection(&mut self) {
         let doc = self.session.doc();
         if self.selected_track.is_none_or(|t| doc.track(t).is_none()) {
             self.selected_track = doc.tracks.front().map(|t| t.id);
+        }
+        // A selected cell may be empty for a moment: its clip is created
+        // asynchronously. Removed tracks and scenes end the selection.
+        if self
+            .selected_cell
+            .is_some_and(|c| doc.track(c.track).is_none() || doc.scene_index(c.scene).is_none())
+        {
+            self.selected_cell = None;
         }
         // Arm follows selection (spec §6.6.1).
         let armed: Vec<TrackId> = self.selected_track.into_iter().collect();
@@ -277,6 +325,7 @@ impl MusicerApp {
         self.release_all_live();
         self.session.send(SessionCmd::Open(path));
         self.selected_track = None;
+        self.selected_cell = None;
     }
 }
 
@@ -334,6 +383,7 @@ impl MusicerApp {
         }
         self.device_panel(ui);
         self.track_list(ui);
+        self.sketch_grid(ui);
         self.note_grid(ui);
         self.dialogs(ui);
     }

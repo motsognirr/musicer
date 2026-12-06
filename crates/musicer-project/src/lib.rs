@@ -17,7 +17,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Current project format version. Bump it with a migration in [`migrate`].
-pub const FORMAT_VERSION: u32 = 1;
+/// Format 2 added the sketch grid.
+pub const FORMAT_VERSION: u32 = 2;
 pub const EXTENSION: &str = "musicer";
 
 const MANIFEST: &str = "project.json";
@@ -107,20 +108,21 @@ pub fn load(dir: &Path) -> Result<Document, ProjectError> {
     }
     let doc_path = dir.join(DOCUMENT);
     let text = fs::read_to_string(&doc_path).map_err(io_err(&doc_path))?;
-    let text = migrate(manifest.format_version, text)?;
     let doc: Document = ron::from_str(&text)?;
+    let doc = migrate(manifest.format_version, doc);
     doc.validate()?;
     Ok(doc)
 }
 
 /// Upgrades a document written in format `from` to [`FORMAT_VERSION`].
-/// Each future version adds one step operating on the text or a value tree.
-fn migrate(from: u32, text: String) -> Result<String, ProjectError> {
-    match from {
-        FORMAT_VERSION => Ok(text),
-        // Format 0 never existed in a release; treat it as current.
-        _ => Ok(text),
+/// Fields added since are filled in by their serde defaults when parsing;
+/// each step here then restructures what parsing can't.
+fn migrate(from: u32, doc: Document) -> Document {
+    let mut doc = doc;
+    if from < 2 {
+        doc = musicer_model::migrate::timeline_to_scenes(doc);
     }
+    doc
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ProjectError> {
@@ -187,6 +189,40 @@ mod tests {
         save(&default_project(), &dir).unwrap();
         fs::write(dir.join(DOCUMENT), "(this is not a document").unwrap();
         assert!(matches!(load(&dir), Err(ProjectError::Document(_))));
+    }
+
+    #[test]
+    fn format_1_projects_get_a_sketch_grid() {
+        let dir = temp_dir("format-1");
+        save(&default_project(), &dir).unwrap();
+        // An M0 project: a timeline clip, no scenes or slots.
+        let text = fs::read_to_string(dir.join(DOCUMENT)).unwrap();
+        let mut doc: Document = ron::from_str(&text).unwrap();
+        let clip = doc.tracks[0].slots[0].unwrap().clip;
+        let mut t = (*doc.tracks[0]).clone();
+        t.slots.clear();
+        t.clips = vec![musicer_model::ClipInstance {
+            id: musicer_model::ClipInstanceId::new(),
+            clip,
+            start: musicer_time::MusicalTime::ZERO,
+            length: musicer_time::MusicalTime::beats(16),
+            offset: musicer_time::MusicalTime::ZERO,
+            looped: true,
+        }];
+        doc.tracks.set(0, std::sync::Arc::new(t));
+        doc.scenes = imbl::Vector::new();
+        let text = ron::to_string(&doc)
+            .unwrap()
+            .replace(",scenes:[]", "")
+            .replace(",slots:[]", "");
+        assert!(!text.contains("scenes") && !text.contains("slots"));
+        fs::write(dir.join(DOCUMENT), text).unwrap();
+        let manifest = r#"{"format_version": 1, "app_version": "0.1.0", "title": "x"}"#;
+        fs::write(dir.join(MANIFEST), manifest).unwrap();
+
+        let loaded = load(&dir).unwrap();
+        assert_eq!(loaded.tracks[0].slots[0].unwrap().clip, clip);
+        assert!(loaded.tracks[0].clips.is_empty());
     }
 
     #[test]
