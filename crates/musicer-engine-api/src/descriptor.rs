@@ -6,6 +6,7 @@ pub struct DeviceDescriptor {
     pub type_id: &'static str,
     pub name: &'static str,
     pub version: u32,
+    pub role: DeviceRole,
     pub params: &'static [ParamDesc],
     /// How the device panel groups the parameters. Each parameter belongs to
     /// the first group with a matching key prefix; the rest form a group of
@@ -48,6 +49,15 @@ impl DeviceDescriptor {
         }
         out
     }
+}
+
+/// What a device does in a chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceRole {
+    /// Plays notes; a track's notes go to its first enabled instrument.
+    Instrument,
+    /// Processes the audio of the devices before it.
+    Effect,
 }
 
 /// A titled set of parameters on the device panel.
@@ -178,6 +188,7 @@ impl ParamDesc {
             "dB" => format!("{v:.1} dB"),
             "%" => format!("{:.0} %", v * 100.0),
             "ct" => format!("{v:+.0} ct"),
+            ":1" => format!("{v:.1}:1"),
             "pan" if v.abs() < 0.005 => "C".to_owned(),
             "pan" if v < 0.0 => format!("L {:.0}", -v * 100.0),
             "pan" => format!("R {:.0}", v * 100.0),
@@ -295,6 +306,7 @@ mod tests {
             type_id: "t",
             name: "T",
             version: 1,
+            role: DeviceRole::Effect,
             params: PARAMS,
             groups: &[ParamGroup {
                 name: "B",

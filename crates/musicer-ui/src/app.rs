@@ -40,6 +40,8 @@ impl Dialog {
 pub struct MusicerApp {
     pub(crate) session: Session,
     pub(crate) selected_track: Option<TrackId>,
+    /// The device panel shows the master chain instead of the track's.
+    pub(crate) show_master: bool,
     armed: Vec<TrackId>,
     pub(crate) play_mode: bool,
     pub(crate) keyboard: ComputerKeyboard,
@@ -80,6 +82,7 @@ impl MusicerApp {
         Self {
             session,
             selected_track: first,
+            show_master: false,
             armed: Vec::new(),
             play_mode: true,
             keyboard: ComputerKeyboard::default(),

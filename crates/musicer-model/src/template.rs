@@ -104,6 +104,7 @@ pub fn default_project() -> Document {
         clips: imbl::OrdMap::new(),
         devices: imbl::OrdMap::new(),
         master: MixerState::default(),
+        master_chain: Vec::new(),
     };
     doc.devices.insert(device.id, Arc::new(device));
     doc.clips.insert(clip.id, Arc::new(clip));

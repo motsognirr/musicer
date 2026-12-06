@@ -1837,6 +1837,7 @@ name = "musicer-devices"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "libc",
  "musicer-dsp",
  "musicer-engine-api",
  "musicer-time",

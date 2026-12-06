@@ -9,7 +9,9 @@ pub enum ValidationError {
     DuplicateTrack(u64),
     #[error("track {track:016x} references missing device {device:016x}")]
     MissingDevice { track: u64, device: u64 },
-    #[error("device {0:016x} is used by more than one track")]
+    #[error("the master chain references missing device {0:016x}")]
+    MissingMasterDevice(u64),
+    #[error("device {0:016x} is used by more than one chain")]
     SharedDevice(u64),
     #[error("track {track:016x} references missing clip {clip:016x}")]
     MissingClip { track: u64, clip: u64 },
@@ -69,6 +71,14 @@ impl Document {
             }
         }
         check_mixer(&self.master)?;
+        for d in &self.master_chain {
+            if !self.devices.contains_key(d) {
+                return Err(ValidationError::MissingMasterDevice(d.0));
+            }
+            if !used_devices.insert(*d) {
+                return Err(ValidationError::SharedDevice(d.0));
+            }
+        }
         for (id, dev) in &self.devices {
             if *id != dev.id {
                 return Err(ValidationError::KeyMismatch);

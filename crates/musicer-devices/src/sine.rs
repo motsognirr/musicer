@@ -3,8 +3,8 @@
 
 use musicer_dsp::{Adsr, AdsrParams, LinearSmoother, SinePhase, db_to_gain, midi_to_hz};
 use musicer_engine_api::{
-    DeviceDescriptor, EventKind, ParamDesc, ParamMapping, ProcessConfig, ProcessContext,
-    ProcessStatus, Processor,
+    DeviceDescriptor, DeviceRole, EventKind, ParamDesc, ParamMapping, ProcessConfig,
+    ProcessContext, ProcessStatus, Processor,
 };
 
 pub const TYPE_ID: &str = "musicer.sine";
@@ -26,6 +26,7 @@ pub static DESCRIPTOR: DeviceDescriptor = DeviceDescriptor {
     type_id: TYPE_ID,
     name: "Sine",
     version: 1,
+    role: DeviceRole::Instrument,
     params: &[
         ParamDesc {
             key: "amp.attack",

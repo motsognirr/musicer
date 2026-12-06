@@ -3,7 +3,7 @@
 //! never rename or reuse one. New parameters go at the end of their group.
 
 use musicer_engine_api::{
-    DeviceDescriptor, ParamDesc, ParamGroup, ParamMapping as M, const_param_index,
+    DeviceDescriptor, DeviceRole, ParamDesc, ParamGroup, ParamMapping as M, const_param_index,
 };
 
 pub const TYPE_ID: &str = "musicer.analog";
@@ -461,6 +461,7 @@ pub static DESCRIPTOR: DeviceDescriptor = DeviceDescriptor {
     type_id: TYPE_ID,
     name: "Analog",
     version: 1,
+    role: DeviceRole::Instrument,
     params: PARAMS,
     groups: &[
         ParamGroup {

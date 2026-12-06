@@ -284,6 +284,7 @@ impl MusicerApp {
                                 MusicalTime::beats(16),
                             );
                             self.selected_track = Some(track.id);
+                            self.show_master = false;
                             self.session.edit(Command::AddTrack {
                                 track,
                                 devices: vec![device],
@@ -433,6 +434,7 @@ impl MusicerApp {
                         let resp = row.response.interact(egui::Sense::click());
                         if resp.clicked() {
                             self.selected_track = Some(track.id);
+                            self.show_master = false;
                         }
                         resp.context_menu(|ui| {
                             if ui.button("Delete track").clicked() {
@@ -443,7 +445,15 @@ impl MusicerApp {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Master").strong());
+                        let name = ui.add(
+                            Button::new(RichText::new("Master").strong())
+                                .selected(self.show_master)
+                                .frame(self.show_master),
+                        );
+                        self.hint(&name, "Show the master's effects in the device panel");
+                        if name.clicked() {
+                            self.show_master = true;
+                        }
                         let id = Id::unique("master-volume");
                         let mut db = self.shown(id, doc.master.volume_db as f64);
                         let r = ui.add(

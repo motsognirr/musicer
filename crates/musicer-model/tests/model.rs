@@ -299,3 +299,84 @@ fn undo_all_restores_original() {
         })
         .unwrap();
 }
+
+fn effect(name: &str) -> Device {
+    Device {
+        id: DeviceId::new(),
+        kind: DeviceKind::Builtin {
+            type_id: "musicer.eq".into(),
+            version: 1,
+        },
+        name: name.into(),
+        params: Default::default(),
+        enabled: true,
+    }
+}
+
+#[test]
+fn device_chains_can_be_edited() {
+    let doc = default_project();
+    let track = ChainRef::Track(first_track(&doc));
+    let synth = first_device(&doc);
+    let (a, b, m) = (effect("A"), effect("B"), effect("M"));
+    let mut d = doc.clone();
+    for (chain, dev, index) in [(track, &a, 9), (track, &b, 1), (ChainRef::Master, &m, 0)] {
+        d = Command::AddDevice {
+            chain,
+            device: dev.clone(),
+            index,
+        }
+        .apply(&d)
+        .unwrap();
+        d.validate().unwrap();
+    }
+    assert_eq!(d.chain(track).unwrap(), &[synth, b.id, a.id]);
+    assert_eq!(d.master_chain, vec![m.id]);
+    assert_eq!(d.chain_of(m.id), Some(ChainRef::Master));
+    assert_eq!(
+        Command::AddDevice {
+            chain: track,
+            device: a.clone(),
+            index: 0
+        }
+        .apply(&d),
+        Err(CommandError::DuplicateId)
+    );
+
+    d = Command::MoveDevice {
+        device: a.id,
+        index: 1,
+    }
+    .apply(&d)
+    .unwrap();
+    assert_eq!(d.chain(track).unwrap(), &[synth, a.id, b.id]);
+    d = Command::SetDeviceEnabled {
+        device: a.id,
+        enabled: false,
+    }
+    .apply(&d)
+    .unwrap();
+    assert!(!d.device(a.id).unwrap().enabled);
+
+    for id in [a.id, m.id] {
+        d = Command::RemoveDevice { device: id }.apply(&d).unwrap();
+        d.validate().unwrap();
+        assert!(d.device(id).is_none());
+    }
+    assert_eq!(d.chain(track).unwrap(), &[synth, b.id]);
+    assert!(d.master_chain.is_empty());
+    assert_eq!(
+        Command::RemoveDevice { device: a.id }.apply(&d),
+        Err(CommandError::DeviceNotFound)
+    );
+}
+
+#[test]
+fn projects_without_a_master_chain_still_load() {
+    let doc = default_project();
+    let text = ron::to_string(&doc).unwrap();
+    let old = text.replace(",master_chain:[]", "");
+    assert_ne!(old, text);
+    let back: Document = ron::from_str(&old).unwrap();
+    assert_eq!(back, doc);
+}
