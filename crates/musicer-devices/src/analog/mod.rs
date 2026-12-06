@@ -454,7 +454,9 @@ impl Processor for AnalogSynth {
         if i < PARAM_COUNT {
             self.target[i] = value.clamp(0.0, 1.0);
             self.current[i] = self.target[i];
+            let old = self.patch;
             self.patch = Patch::from_params(&self.current);
+            self.after_structural_change(&old);
             self.out_gains = self.target_out_gains();
         }
     }

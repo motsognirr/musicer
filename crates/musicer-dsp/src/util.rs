@@ -1,6 +1,8 @@
 //! Small helpers shared by devices.
 
-/// Smooth saturation, close to `tanh` and exactly ±1 beyond ±3.
+/// Smooth saturation, close to `tanh`, never beyond ±1 and exactly ±1 from
+/// ±3 on. (Just below 3 the rational form rounds to a hair above 1, so the
+/// result is clamped.)
 #[inline]
 pub fn soft_clip(x: f32) -> f32 {
     if x <= -3.0 {
@@ -9,7 +11,7 @@ pub fn soft_clip(x: f32) -> f32 {
         1.0
     } else {
         let x2 = x * x;
-        x * (27.0 + x2) / (27.0 + 9.0 * x2)
+        (x * (27.0 + x2) / (27.0 + 9.0 * x2)).clamp(-1.0, 1.0)
     }
 }
 
@@ -69,6 +71,10 @@ mod tests {
         assert!((soft_clip(2.999) - 1.0).abs() < 1e-2);
         assert_eq!(soft_clip(10.0), 1.0);
         assert_eq!(soft_clip(-10.0), -1.0);
+        for i in 0..=30_000 {
+            let x = i as f32 * 1e-4;
+            assert!(soft_clip(x) <= 1.0 && soft_clip(-x) >= -1.0, "{x}");
+        }
     }
 
     #[test]

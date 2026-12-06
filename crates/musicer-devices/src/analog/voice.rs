@@ -15,6 +15,9 @@ use std::f32::consts::SQRT_2;
 pub const CHUNK: usize = 16;
 pub const MAX_UNISON: usize = 16;
 
+/// No hard-sync correction pending.
+const NO_SYNC_STEP: (f32, f32) = (0.0, 0.0);
+
 /// Overall voice level, leaving headroom for chords and unison.
 const VOICE_GAIN: f32 = 0.25;
 
@@ -242,6 +245,10 @@ pub struct Voice {
     glide_step: f32,
 
     phases: [[f32; MAX_UNISON]; 3],
+    /// Per unison voice: (step, samples since it) still to smooth after a
+    /// sync reset, carried into the next block when the reset falls on a
+    /// block's last sample.
+    sync_pending: [[(f32, f32); MAX_UNISON]; 3],
     /// Osc 1 at its center pitch: the source for sync, FM and ring.
     master: f32,
     sub: f32,
@@ -276,6 +283,7 @@ impl Voice {
             target: 60.0,
             glide_step: 0.0,
             phases: [[0.0; MAX_UNISON]; 3],
+            sync_pending: [[NO_SYNC_STEP; MAX_UNISON]; 3],
             master: 0.0,
             sub: 0.0,
             env: [Envelope::default(); 3],
@@ -330,6 +338,7 @@ impl Voice {
             }
             self.amp_prev = 0.0;
             self.noise_lp = 0.0;
+            self.sync_pending = [[NO_SYNC_STEP; MAX_UNISON]; 3];
             self.init_phases(p);
         }
         self.active = true;
@@ -480,10 +489,12 @@ impl Voice {
 
         // Buses: A (and B when the filters are split) per channel.
         let mut bus = [[[0.0f32; CHUNK]; 2]; 2];
-        let stereo = p
-            .osc
-            .iter()
-            .any(|o| o.level > 0.0 && (o.pan != 0.0 || (o.unison > 1 && o.spread > 0.0)));
+        let levels: [f32; 3] =
+            std::array::from_fn(|o| (p.osc[o].level + d[DEST_OSC_LEVEL + o]).clamp(0.0, 1.0));
+        let stereo =
+            p.osc.iter().zip(&levels).any(|(o, &level)| {
+                level > 0.0 && (o.pan != 0.0 || (o.unison > 1 && o.spread > 0.0))
+            });
         if stereo && !self.was_stereo {
             for f in &mut self.filters {
                 let (l, r) = f.split_at_mut(1);
@@ -494,10 +505,10 @@ impl Voice {
 
         // Osc 1 at center pitch, for sync, FM and ring.
         let fm_mod = d[DEST_FM];
-        let needs_master = p.osc[1..].iter().enumerate().any(|(i, o)| {
-            o.level + d[DEST_OSC_LEVEL + i + 1] > 0.0
-                && (o.sync || o.ring > 0.0 || o.fm + fm_mod > 0.0)
-        });
+        let needs_master = p.osc[1..]
+            .iter()
+            .zip(&levels[1..])
+            .any(|(o, &level)| level > 0.0 && (o.sync || o.ring > 0.0 || o.fm + fm_mod > 0.0));
         let mut m_out = [0.0f32; CHUNK];
         let mut m_wrap = [-1.0f32; CHUNK];
         let osc1 = &p.osc[0];
@@ -521,8 +532,9 @@ impl Voice {
         // Oscillators.
         let detune_mod = d[DEST_DETUNE];
         for (o, osc) in p.osc.iter().enumerate() {
-            let level = (osc.level + d[DEST_OSC_LEVEL + o]).clamp(0.0, 1.0);
+            let level = levels[o];
             if level <= 0.0 {
+                self.sync_pending[o] = [NO_SYNC_STEP; MAX_UNISON];
                 continue;
             }
             let note = base + osc.transpose + d[DEST_OSC_PITCH + o] * 24.0 + self.drift[o];
@@ -543,8 +555,7 @@ impl Voice {
                 let dt = uni.dt[j];
                 let (gl, gr) = (uni.left[j] * level, uni.right[j] * level);
                 let mut phase = self.phases[o][j];
-                // (step, samples since it) to smooth after a sync reset.
-                let mut pending: Option<(f32, f32)> = None;
+                let mut pending = self.sync_pending[o][j];
                 for s in 0..n {
                     let t = if fm > 0.0 {
                         let t = phase + fm * m_out[s];
@@ -553,8 +564,9 @@ impl Voice {
                         phase
                     };
                     let mut y = osc_sample(osc.wave, t, dt, pw, shape);
-                    if let Some((step, x)) = pending.take() {
-                        y -= step * blep::blep_after(x);
+                    if pending.0 != 0.0 {
+                        y -= pending.0 * blep::blep_after(pending.1);
+                        pending = NO_SYNC_STEP;
                     }
                     if ring > 0.0 {
                         y *= 1.0 - ring + ring * m_out[s];
@@ -571,7 +583,7 @@ impl Voice {
                         let before = at_reset - at_reset.floor();
                         let jump = osc_naive(osc.wave, 0.0, pw, shape)
                             - osc_naive(osc.wave, before, pw, shape);
-                        pending = Some((jump - osc_natural_step(osc.wave, shape), x));
+                        pending = (jump - osc_natural_step(osc.wave, shape), x);
                         phase = x * dt;
                     } else {
                         phase += dt;
@@ -581,6 +593,7 @@ impl Voice {
                     }
                 }
                 self.phases[o][j] = phase;
+                self.sync_pending[o][j] = pending;
             }
         }
 

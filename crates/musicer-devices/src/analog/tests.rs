@@ -555,3 +555,40 @@ fn full_polyphony_renders_faster_than_real_time() {
     assert_eq!(h.synth.active_voices(), 16);
     assert!(ratio < 0.25, "one second of audio took {ratio:.3} s");
 }
+
+#[test]
+fn an_oscillator_raised_by_modulation_keeps_its_pan() {
+    // Osc 2 is silent in the patch, panned hard left, and brought in by the
+    // mod envelope: the output must be stereo.
+    let mut h = Harness::with(&[
+        ("osc1.level", 0.0),
+        ("osc2.level", 0.0),
+        ("osc2.pan", -1.0),
+        ("sub.level", 0.0),
+        ("env3.sustain", 1.0),
+        ("mod3.source", 2.0),
+        ("mod3.dest", 6.0),
+        ("mod3.amount", 1.0),
+    ]);
+    h.block(&[on(0, 60)]);
+    h.run(40);
+    let (l, r) = (&h.left[BLOCK * 20..], &h.right[BLOCK * 20..]);
+    assert!(rms(l) > 0.01, "audible");
+    assert!(
+        rms(r) < 0.05 * rms(l),
+        "panned left: {} vs {}",
+        rms(r),
+        rms(l)
+    );
+}
+
+#[test]
+fn set_param_keeps_voices_within_the_count() {
+    let mut h = Harness::new();
+    let events: Vec<Event> = (0..6).map(|i| on(i, 50 + i as u8)).collect();
+    h.block(&events);
+    assert_eq!(h.synth.active_voices(), 6);
+    set_plain(&mut h.synth, "voice.count", 2.0);
+    h.run(200);
+    assert_eq!(h.synth.active_voices(), 2);
+}
