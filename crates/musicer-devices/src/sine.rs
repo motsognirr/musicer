@@ -30,14 +30,14 @@ pub static DESCRIPTOR: DeviceDescriptor = DeviceDescriptor {
         ParamDesc {
             key: "amp.attack",
             name: "Attack",
-            default: 0.25,
+            default: 0.01,
             mapping: TIME,
             unit: "s",
         },
         ParamDesc {
             key: "amp.decay",
             name: "Decay",
-            default: 0.6,
+            default: 0.251_188_6,
             mapping: TIME,
             unit: "s",
         },
@@ -51,7 +51,7 @@ pub static DESCRIPTOR: DeviceDescriptor = DeviceDescriptor {
         ParamDesc {
             key: "amp.release",
             name: "Release",
-            default: 0.6,
+            default: 0.251_188_6,
             mapping: TIME,
             unit: "s",
         },
@@ -65,7 +65,7 @@ pub static DESCRIPTOR: DeviceDescriptor = DeviceDescriptor {
         ParamDesc {
             key: "out.gain",
             name: "Gain",
-            default: 0.8,
+            default: 0.0,
             mapping: ParamMapping::Decibels {
                 min: -48.0,
                 max: 12.0,
@@ -73,6 +73,7 @@ pub static DESCRIPTOR: DeviceDescriptor = DeviceDescriptor {
             unit: "dB",
         },
     ],
+    groups: &[],
 };
 
 #[derive(Clone, Copy)]
@@ -107,7 +108,7 @@ impl SineSynth {
     pub fn new() -> Self {
         let mut params = [0.0; 6];
         for (p, d) in params.iter_mut().zip(DESCRIPTOR.params) {
-            *p = d.default;
+            *p = d.normalized_default();
         }
         let mut s = Self {
             params,
@@ -466,7 +467,7 @@ mod tests {
             DESCRIPTOR
                 .params
                 .iter()
-                .all(|p| (0.0..=1.0).contains(&p.default))
+                .all(|p| (0.0..=1.0).contains(&p.normalized_default()))
         );
     }
 }

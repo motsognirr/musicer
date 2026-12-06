@@ -3,9 +3,10 @@
 An integrated environment for composing music, written in Rust, for Linux.
 See [SPEC.md](SPEC.md) for the full specification and roadmap.
 
-**Status: M0 (foundations).** You can play a sine instrument from the computer
-keyboard, edit notes in a step grid, mix tracks, and save and open projects.
-Edits during playback are glitch-free, and everything can be undone.
+**Status: M1 (sketch) in progress.** You can play "Analog", a subtractive
+synth, from the computer keyboard, edit notes in a step grid, mix tracks, and
+save and open projects. Edits during playback are glitch-free, and everything
+can be undone.
 
 ## Build and run
 
