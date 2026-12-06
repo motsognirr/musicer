@@ -77,6 +77,16 @@ The workspace is split into crates by responsibility (SPEC.md §8.2):
 into engine plans; `musicer-session` runs the model thread and owns the audio
 stream; `musicer-ui` is the egui front end.
 
+### Pull requests and review
+
+Work happens on branches and lands on `master` through pull requests. Every
+pull request gets two automated reviews from
+[aider-code-review](https://github.com/motsognirr/aider-code-review)
+(GPT and DeepSeek), posted as inline comments plus a summary, next to the
+regular CI checks (format, clippy, debug and release tests). A new push
+replaces each reviewer's previous comments. The API keys come from the
+motsognirr organization's `OPENAI_API_KEY` and `DEEPSEEK_API_KEY` secrets.
+
 ## License
 
 GPL-3.0-or-later.
