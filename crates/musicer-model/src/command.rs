@@ -5,7 +5,8 @@
 //! command, so commands can be logged and replayed exactly.
 
 use crate::document::*;
-use crate::ids::{ClipId, DeviceId, NoteId, TrackId};
+use crate::ids::{ClipId, DeviceId, NoteId, SceneId, TrackId};
+use crate::launch::{LaunchQuantize, LaunchSettings, Scene, SlotClip};
 use musicer_time::{MusicalTime, TempoError, TempoMap, TimeSignature, TimeSignatureMap};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -26,6 +27,7 @@ pub enum Command {
         region: LoopRegion,
     },
     /// Inserts a track with its devices and clips at `index` (clamped).
+    /// Its slots are padded with empty cells to the number of scenes.
     AddTrack {
         track: Track,
         devices: Vec<Device>,
@@ -102,6 +104,50 @@ pub enum Command {
         clip: ClipId,
         length: MusicalTime,
     },
+    RenameClip {
+        clip: ClipId,
+        name: String,
+    },
+    /// Inserts a scene at `index` (clamped) with an empty cell on every
+    /// track, then puts `slots` into it. `clips` is new content they use.
+    AddScene {
+        scene: Scene,
+        index: usize,
+        slots: Vec<(TrackId, SlotClip)>,
+        clips: Vec<Clip>,
+    },
+    /// Removes a scene, its cells, and clips nothing else uses.
+    RemoveScene {
+        scene: SceneId,
+    },
+    RenameScene {
+        scene: SceneId,
+        name: String,
+    },
+    /// Fills or empties a grid cell. `clip` is new content for `slot`;
+    /// without it, `slot` refers to existing content. Content the cell
+    /// held before is removed if nothing else uses it.
+    SetSlot {
+        track: TrackId,
+        scene: SceneId,
+        slot: Option<SlotClip>,
+        clip: Option<Clip>,
+    },
+    /// Moves a cell's clip to another cell, replacing what was there.
+    MoveSlot {
+        track: TrackId,
+        scene: SceneId,
+        to_track: TrackId,
+        to_scene: SceneId,
+    },
+    SetLaunchSettings {
+        track: TrackId,
+        scene: SceneId,
+        launch: LaunchSettings,
+    },
+    SetLaunchQuantize {
+        quantize: LaunchQuantize,
+    },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -112,6 +158,10 @@ pub enum CommandError {
     ClipNotFound,
     #[error("device not found")]
     DeviceNotFound,
+    #[error("scene not found")]
+    SceneNotFound,
+    #[error("the cell is empty")]
+    EmptySlot,
     #[error("note not found")]
     NoteNotFound,
     #[error("an entity with this ID already exists")]
@@ -156,6 +206,18 @@ impl Command {
             Command::RemoveNotes { notes, .. } => format!("Delete {} notes", notes.len()),
             Command::UpdateNote { .. } => "Edit note".into(),
             Command::SetClipLength { .. } => "Change clip length".into(),
+            Command::RenameClip { name, .. } => format!("Rename clip to \"{name}\""),
+            Command::AddScene { .. } => "Add scene".into(),
+            Command::RemoveScene { .. } => "Delete scene".into(),
+            Command::RenameScene { name, .. } => format!("Rename scene to \"{name}\""),
+            Command::SetSlot { slot: None, .. } => "Delete clip".into(),
+            Command::SetSlot { clip: Some(_), .. } => "Create clip".into(),
+            Command::SetSlot { .. } => "Place clip".into(),
+            Command::MoveSlot { .. } => "Move clip".into(),
+            Command::SetLaunchSettings { .. } => "Change clip launch settings".into(),
+            Command::SetLaunchQuantize { quantize } => {
+                format!("Set launch quantization to {}", quantize.label())
+            }
         }
     }
 
@@ -210,11 +272,20 @@ impl Command {
                 clips,
                 index,
             } => {
+                let mut new_devices = std::collections::HashSet::new();
+                let mut new_clips = std::collections::HashSet::new();
                 if doc.track(track.id).is_some()
-                    || devices.iter().any(|x| doc.devices.contains_key(&x.id))
-                    || clips.iter().any(|x| doc.clips.contains_key(&x.id))
+                    || devices
+                        .iter()
+                        .any(|x| doc.devices.contains_key(&x.id) || !new_devices.insert(x.id))
+                    || clips
+                        .iter()
+                        .any(|x| doc.clips.contains_key(&x.id) || !new_clips.insert(x.id))
                 {
                     return Err(CommandError::DuplicateId);
+                }
+                if track.slots.len() > doc.scenes.len() {
+                    return Err(CommandError::InvalidValue("more slots than scenes"));
                 }
                 let mut d = doc.clone();
                 for dev in devices {
@@ -223,8 +294,12 @@ impl Command {
                 for clip in clips {
                     d.clips.insert(clip.id, Arc::new(clip.clone()));
                 }
+                let mut track = track.clone();
+                track.slots.resize(doc.scenes.len(), None);
+                check_slot_clips(&d, track.slots.iter().flatten())?;
                 let index = (*index).min(d.tracks.len());
-                d.tracks.insert(index, Arc::new(track.clone()));
+                d.tracks.insert(index, Arc::new(track));
+                check_unique_slots(&d)?;
                 Ok(d)
             }
             Command::RemoveTrack { track } => {
@@ -234,15 +309,12 @@ impl Command {
                 for dev in &removed.chain {
                     d.devices.remove(dev);
                 }
-                for inst in &removed.clips {
-                    let used_elsewhere = d
-                        .tracks
-                        .iter()
-                        .any(|t| t.clips.iter().any(|c| c.clip == inst.clip));
-                    if !used_elsewhere {
-                        d.clips.remove(&inst.clip);
-                    }
-                }
+                let used = removed
+                    .clips
+                    .iter()
+                    .map(|c| c.clip)
+                    .chain(removed.slots.iter().flatten().map(|s| s.clip));
+                prune_clips(&mut d, used);
                 Ok(d)
             }
             Command::RenameTrack { track, name } => {
@@ -348,7 +420,193 @@ impl Command {
                 d.clips.insert(c.id, Arc::new(c));
                 Ok(d)
             }
+            Command::RenameClip { clip, name } => {
+                let c = doc.clip(*clip).ok_or(CommandError::ClipNotFound)?;
+                let mut c = (**c).clone();
+                c.name = name.clone();
+                let mut d = doc.clone();
+                d.clips.insert(c.id, Arc::new(c));
+                Ok(d)
+            }
+            Command::AddScene {
+                scene,
+                index,
+                slots,
+                clips,
+            } => {
+                let mut new_clips = std::collections::HashSet::new();
+                if doc.scene_index(scene.id).is_some()
+                    || clips
+                        .iter()
+                        .any(|c| doc.clips.contains_key(&c.id) || !new_clips.insert(c.id))
+                {
+                    return Err(CommandError::DuplicateId);
+                }
+                let index = (*index).min(doc.scenes.len());
+                let mut d = doc.clone();
+                for clip in clips {
+                    d.clips.insert(clip.id, Arc::new(clip.clone()));
+                }
+                check_slot_clips(&d, slots.iter().map(|(_, s)| s))?;
+                for (t, _) in slots {
+                    if doc.track(*t).is_none() {
+                        return Err(CommandError::TrackNotFound);
+                    }
+                    if slots.iter().filter(|(x, _)| x == t).count() > 1 {
+                        return Err(CommandError::InvalidValue("two clips for one cell"));
+                    }
+                }
+                d.scenes.insert(index, Arc::new(scene.clone()));
+                for i in 0..d.tracks.len() {
+                    let mut t = (*d.tracks[i]).clone();
+                    let cell = slots.iter().find(|(x, _)| *x == t.id).map(|(_, s)| *s);
+                    t.slots.insert(index, cell);
+                    d.tracks.set(i, Arc::new(t));
+                }
+                check_unique_slots(&d)?;
+                Ok(d)
+            }
+            Command::RemoveScene { scene } => {
+                let index = doc.scene_index(*scene).ok_or(CommandError::SceneNotFound)?;
+                let mut d = doc.clone();
+                d.scenes.remove(index);
+                let mut removed = Vec::new();
+                for i in 0..d.tracks.len() {
+                    let mut t = (*d.tracks[i]).clone();
+                    if let Some(s) = t.slots.remove(index) {
+                        removed.push(s.clip);
+                    }
+                    d.tracks.set(i, Arc::new(t));
+                }
+                prune_clips(&mut d, removed);
+                Ok(d)
+            }
+            Command::RenameScene { scene, name } => {
+                let index = doc.scene_index(*scene).ok_or(CommandError::SceneNotFound)?;
+                let mut d = doc.clone();
+                d.scenes.set(
+                    index,
+                    Arc::new(Scene {
+                        id: *scene,
+                        name: name.clone(),
+                    }),
+                );
+                Ok(d)
+            }
+            Command::SetSlot {
+                track,
+                scene,
+                slot,
+                clip,
+            } => {
+                let index = doc.scene_index(*scene).ok_or(CommandError::SceneNotFound)?;
+                let mut d = doc.clone();
+                if let Some(c) = clip {
+                    if slot.is_none_or(|s| s.clip != c.id) {
+                        return Err(CommandError::InvalidValue(
+                            "new clip content must belong to the slot",
+                        ));
+                    }
+                    if doc.clips.contains_key(&c.id) {
+                        return Err(CommandError::DuplicateId);
+                    }
+                    d.clips.insert(c.id, Arc::new(c.clone()));
+                }
+                check_slot_clips(&d, slot.iter())?;
+                let mut old = None;
+                let mut d = update_track(&d, *track, |t| {
+                    old = std::mem::replace(&mut t.slots[index], *slot);
+                })?;
+                prune_clips(&mut d, old.map(|s| s.clip));
+                check_unique_slots(&d)?;
+                Ok(d)
+            }
+            Command::MoveSlot {
+                track,
+                scene,
+                to_track,
+                to_scene,
+            } => {
+                let from = doc.scene_index(*scene).ok_or(CommandError::SceneNotFound)?;
+                let to = doc
+                    .scene_index(*to_scene)
+                    .ok_or(CommandError::SceneNotFound)?;
+                if doc.track(*to_track).is_none() {
+                    return Err(CommandError::TrackNotFound);
+                }
+                if track == to_track && from == to {
+                    return Ok(doc.clone());
+                }
+                let mut moved = None;
+                let d = update_track(doc, *track, |t| moved = t.slots[from].take())?;
+                let moved = moved.ok_or(CommandError::EmptySlot)?;
+                let mut old = None;
+                let mut d = update_track(&d, *to_track, |t| {
+                    old = t.slots[to].replace(moved);
+                })?;
+                prune_clips(&mut d, old.map(|s| s.clip));
+                Ok(d)
+            }
+            Command::SetLaunchSettings {
+                track,
+                scene,
+                launch,
+            } => {
+                if let Some(f) = &launch.follow
+                    && (f.after_loops == 0 || !(0.0..=1.0).contains(&f.chance))
+                {
+                    return Err(CommandError::InvalidValue("follow action"));
+                }
+                let index = doc.scene_index(*scene).ok_or(CommandError::SceneNotFound)?;
+                let mut result = Ok(());
+                let d = update_track(doc, *track, |t| match &mut t.slots[index] {
+                    Some(s) => s.launch = *launch,
+                    None => result = Err(CommandError::EmptySlot),
+                })?;
+                result.map(|_| d)
+            }
+            Command::SetLaunchQuantize { quantize } => {
+                let mut d = doc.clone();
+                d.launch_quantize = *quantize;
+                Ok(d)
+            }
         }
+    }
+}
+
+/// Removes each of `clips` that nothing refers to any more.
+fn prune_clips(doc: &mut Document, clips: impl IntoIterator<Item = ClipId>) {
+    for clip in clips {
+        if !doc.clip_in_use(clip) {
+            doc.clips.remove(&clip);
+        }
+    }
+}
+
+fn check_slot_clips<'a>(
+    doc: &Document,
+    mut slots: impl Iterator<Item = &'a SlotClip>,
+) -> Result<(), CommandError> {
+    if slots.any(|s| !doc.clips.contains_key(&s.clip)) {
+        Err(CommandError::ClipNotFound)
+    } else {
+        Ok(())
+    }
+}
+
+/// Grid clip IDs are unique across the document: the launcher finds cells
+/// by them.
+fn check_unique_slots(doc: &Document) -> Result<(), CommandError> {
+    let mut seen = std::collections::HashSet::new();
+    let unique = doc
+        .tracks
+        .iter()
+        .flat_map(|t| t.slots.iter().flatten())
+        .all(|s| seen.insert(s.id));
+    if unique {
+        Ok(())
+    } else {
+        Err(CommandError::DuplicateId)
     }
 }
 

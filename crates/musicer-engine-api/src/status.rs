@@ -31,6 +31,32 @@ impl EngineStatus {
     }
 }
 
+/// A track's sketch-grid state, published by the audio thread.
+///
+/// Slots are identified by their clip-instance ID; 0 means none.
+#[derive(Debug, Default)]
+pub struct LaunchStatus {
+    /// The slot playing, or cued to play when the transport starts.
+    pub playing: AtomicU64,
+    /// The slot waiting for its launch point, or [`LaunchStatus::STOP`]
+    /// when the track will stop there.
+    pub queued: AtomicU64,
+    /// Position within the playing clip, in ticks.
+    pub position_ticks: AtomicI64,
+}
+
+impl LaunchStatus {
+    pub const STOP: u64 = u64::MAX;
+
+    pub fn playing(&self) -> Option<u64> {
+        Some(self.playing.load(Ordering::Relaxed)).filter(|v| *v != 0)
+    }
+
+    pub fn queued(&self) -> Option<u64> {
+        Some(self.queued.load(Ordering::Relaxed)).filter(|v| *v != 0)
+    }
+}
+
 /// Peak levels of one channel strip since the UI last read them.
 #[derive(Debug, Default)]
 pub struct MeterSlot {

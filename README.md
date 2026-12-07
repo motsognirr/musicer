@@ -4,9 +4,10 @@ An integrated environment for composing music, written in Rust, for Linux.
 See [SPEC.md](SPEC.md) for the full specification and roadmap.
 
 **Status: M1 (sketch) in progress.** You can play "Analog", a subtractive
-synth, from the computer keyboard, edit notes in a step grid, mix tracks, put
-EQ, compressor, delay, reverb and utility effects on tracks and the master,
-and save and open projects. Edits during playback are glitch-free, and
+synth, from the computer keyboard, build loops in a sketch grid of clips and
+scenes (quantized launches, follow actions), edit a clip's notes in a step
+grid, mix tracks, put EQ, compressor, delay, reverb and utility effects on
+tracks and the master, and save and open projects. Edits during playback are glitch-free, and
 everything can be undone.
 
 ## Build and run

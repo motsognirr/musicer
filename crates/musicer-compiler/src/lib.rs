@@ -7,23 +7,33 @@
 //! |--------------------------------|----------------------------------|
 //! | parameter or mixer value       | `Param` (no recompilation)       |
 //! | notes or clip placement        | `Sequences`                      |
+//! | grid cells or their clips      | `Launcher`                       |
 //! | tempo or time signature        | `TimeMaps`                       |
 //! | loop region                    | `SetLoop`                        |
 //! | tracks, devices or routing     | `Plan`, with processors carried  |
 
 use musicer_engine::internal::{Metronome, TrackMixer};
-use musicer_engine::{EngineMsg, Node, RenderPlan, SeqNote, Sequences, TimeMaps, TrackSequence};
-use musicer_engine_api::{DeviceRole, MAX_BLOCK, MeterSlot, NodeKey, ProcessConfig, Processor};
-use musicer_model::{ClipContent, Device, DeviceKind, Document, MixerState, Track, TrackId};
+use musicer_engine::{
+    ClipNote, EngineMsg, Follow, FollowTarget, Launcher, LauncherSlot, LauncherTrack, Node,
+    RenderPlan, SeqNote, Sequences, TimeMaps, TrackSequence,
+};
+use musicer_engine_api::{
+    DeviceRole, LaunchStatus, MAX_BLOCK, MeterSlot, NodeKey, ProcessConfig, Processor,
+};
+use musicer_model::{
+    ClipContent, Device, DeviceKind, Document, FollowKind, MixerState, Track, TrackId,
+};
 use musicer_time::MusicalTime;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// Meters the UI reads, per track and for the master.
+/// What the UI reads from the engine: meters per track and for the
+/// master, and each track's sketch-grid state.
 #[derive(Clone, Debug, Default)]
 pub struct MeterMap {
     pub tracks: BTreeMap<TrackId, Arc<MeterSlot>>,
     pub master: Arc<MeterSlot>,
+    pub launch: BTreeMap<TrackId, Arc<LaunchStatus>>,
 }
 
 /// The node key of a document device.
@@ -139,6 +149,13 @@ impl Compiler {
         if new_plan || prev.as_ref().is_none_or(|p| sequences_changed(p, doc)) {
             messages.push(EngineMsg::Sequences(Box::new(build_sequences(doc))));
         }
+        if new_plan || prev.as_ref().is_none_or(|p| launcher_changed(p, doc)) {
+            let (launcher, statuses_changed) = self.build_launcher(doc);
+            messages.push(EngineMsg::Launcher(Box::new(launcher)));
+            if statuses_changed {
+                meters = Some(self.meters.clone());
+            }
+        }
         if let Some(p) = &prev {
             param_diffs(p, doc, &mut messages);
         }
@@ -211,6 +228,7 @@ impl Compiler {
         let mut meters = MeterMap {
             tracks: BTreeMap::new(),
             master: self.meters.master.clone(),
+            launch: std::mem::take(&mut self.meters.launch),
         };
         let carried = |key: NodeKey, live: &BTreeSet<NodeKey>| live.contains(&key);
 
@@ -265,6 +283,106 @@ impl Compiler {
     }
 }
 
+impl Compiler {
+    /// The grid as the engine plays it. Returns whether the set of status
+    /// slots changed (tracks added or removed).
+    fn build_launcher(&mut self, doc: &Document) -> (Launcher, bool) {
+        let mut statuses = BTreeMap::new();
+        let mut tracks = Vec::new();
+        for track in &doc.tracks {
+            let status = self
+                .meters
+                .launch
+                .get(&track.id)
+                .cloned()
+                .unwrap_or_default();
+            statuses.insert(track.id, status.clone());
+            let slots = track
+                .slots
+                .iter()
+                .map(|s| {
+                    let s = s.as_ref()?;
+                    let clip = doc.clip(s.clip)?;
+                    let ClipContent::Notes(notes) = &clip.content;
+                    let notes = notes
+                        .iter()
+                        .filter(|n| {
+                            !n.muted && n.start < clip.length && n.start >= MusicalTime::ZERO
+                        })
+                        .map(|n| ClipNote {
+                            start: n.start,
+                            end: n.end().min(clip.length),
+                            key: n.pitch,
+                            velocity: n.velocity,
+                            id: n.id.0,
+                        })
+                        .collect();
+                    let follow = s.launch.follow.map(|f| Follow {
+                        target: match f.action {
+                            FollowKind::Next => FollowTarget::Next,
+                            FollowKind::Previous => FollowTarget::Previous,
+                            FollowKind::First => FollowTarget::First,
+                            FollowKind::Random => FollowTarget::Other,
+                            FollowKind::Any => FollowTarget::Any,
+                            FollowKind::Stop => FollowTarget::Stop,
+                        },
+                        after_loops: f.after_loops.max(1),
+                        chance: f.chance.clamp(0.0, 1.0),
+                    });
+                    Some(LauncherSlot {
+                        id: s.id.0,
+                        length: clip.length,
+                        notes,
+                        follow,
+                    })
+                })
+                .collect();
+            tracks.push(LauncherTrack::new(
+                track.id.0,
+                instrument_key(doc, track),
+                slots,
+                status,
+            ));
+        }
+        let changed = statuses.len() != self.meters.launch.len()
+            || statuses.keys().ne(self.meters.launch.keys());
+        self.meters.launch = statuses;
+        (Launcher::new(tracks), changed)
+    }
+}
+
+fn launcher_changed(prev: &Document, doc: &Document) -> bool {
+    if prev.tracks.len() != doc.tracks.len() {
+        return true;
+    }
+    let cells_changed = prev.tracks.iter().zip(doc.tracks.iter()).any(|(a, b)| {
+        a.id != b.id || a.slots != b.slots || instrument_key(prev, a) != instrument_key(doc, b)
+    });
+    cells_changed
+        || clips_changed(
+            prev,
+            doc,
+            doc.tracks
+                .iter()
+                .flat_map(|t| t.slots.iter().flatten().map(|s| s.clip)),
+        )
+}
+
+/// Whether any of `clips` differs between the documents.
+fn clips_changed(
+    prev: &Document,
+    doc: &Document,
+    mut clips: impl Iterator<Item = musicer_model::ClipId>,
+) -> bool {
+    if prev.clips.ptr_eq(&doc.clips) {
+        return false;
+    }
+    clips.any(|id| match (prev.clip(id), doc.clip(id)) {
+        (Some(a), Some(b)) => !Arc::ptr_eq(a, b) && a != b,
+        (a, b) => a.is_some() != b.is_some(),
+    })
+}
+
 fn sequences_changed(prev: &Document, doc: &Document) -> bool {
     if prev.tracks.len() != doc.tracks.len() {
         return true;
@@ -274,7 +392,14 @@ fn sequences_changed(prev: &Document, doc: &Document) -> bool {
         .iter()
         .zip(doc.tracks.iter())
         .any(|(a, b)| a.id != b.id || a.clips != b.clips || a.chain != b.chain);
-    placements_changed || !prev.clips.ptr_eq(&doc.clips) && prev.clips != doc.clips
+    placements_changed
+        || clips_changed(
+            prev,
+            doc,
+            doc.tracks
+                .iter()
+                .flat_map(|t| t.clips.iter().map(|c| c.clip)),
+        )
 }
 
 /// A note ID that stays the same across recompiles while the note, its

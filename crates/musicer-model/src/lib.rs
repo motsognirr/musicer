@@ -11,6 +11,8 @@ mod command;
 mod document;
 mod history;
 mod ids;
+mod launch;
+pub mod migrate;
 pub mod template;
 mod validate;
 
@@ -20,5 +22,6 @@ pub use document::{
     MIN_DB, MixerState, Note, ProjectMeta, TimeMaps, Track, TrackKind,
 };
 pub use history::{GestureId, History, HistoryEntry};
-pub use ids::{ClipId, ClipInstanceId, DeviceId, NoteId, TrackId};
+pub use ids::{ClipId, ClipInstanceId, DeviceId, NoteId, SceneId, TrackId};
+pub use launch::{FollowAction, FollowKind, LaunchQuantize, LaunchSettings, Scene, SlotClip};
 pub use validate::ValidationError;

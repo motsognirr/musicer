@@ -9,6 +9,7 @@
 
 mod audio;
 pub mod internal;
+mod launcher;
 mod plan;
 mod sequence;
 
@@ -19,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use audio::EngineAudio;
+pub use launcher::{ClipNote, Follow, FollowTarget, Launcher, LauncherSlot, LauncherTrack};
 pub use plan::{Node, PlanError, RenderPlan};
 pub use sequence::{SeqNote, Sequences, TrackSequence};
 
@@ -42,6 +44,16 @@ pub enum EngineMsg {
     /// (and its state) from the current plan.
     Plan(Box<RenderPlan>),
     Sequences(Box<Sequences>),
+    /// A new sketch grid. Each track's launch state carries over.
+    Launcher(Box<Launcher>),
+    /// Launches a grid clip on a track (`slot` is its clip-instance ID), or
+    /// stops the track with `None`, at the next multiple of `quantize`
+    /// (zero: at once). While stopped, the clip is cued for the next play.
+    Launch {
+        track: u64,
+        slot: Option<u64>,
+        quantize: MusicalTime,
+    },
     /// New tempo/meter. The playhead keeps its musical position.
     TimeMaps(Box<TimeMaps>),
     Param {

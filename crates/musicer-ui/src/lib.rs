@@ -2,8 +2,9 @@
 //!
 //! The UI holds no domain state of its own: each frame it reads the latest
 //! document snapshot and engine status from the session and turns input
-//! into commands. M0 provides the shell: transport, track list, a step
-//! note grid, the device panel, play mode and the on-screen keyboard.
+//! into commands: transport, track list, the sketch grid, a step note
+//! grid for the selected clip, the device panel, play mode and the
+//! on-screen keyboard.
 
 mod app;
 mod device_view;
@@ -11,6 +12,7 @@ mod grid;
 mod input;
 mod keyboard_view;
 mod panels;
+mod sketch;
 mod theme;
 mod widgets;
 

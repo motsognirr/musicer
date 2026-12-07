@@ -115,6 +115,10 @@ impl MusicerApp {
                 Key::O => self.request_dialog(Dialog::open_default()),
                 Key::N => self.request_new(),
                 Key::K if shift => self.show_keyboard = !self.show_keyboard,
+                Key::D if !shift => match self.selected_cell {
+                    Some(cell) => self.duplicate_clip(cell),
+                    None => return false,
+                },
                 _ => return false,
             }
             return true;
@@ -139,6 +143,27 @@ impl MusicerApp {
             self.session
                 .send(SessionCmd::Locate(musicer_time::MusicalTime::ZERO));
             return true;
+        }
+        // The selected grid clip. These keys never play notes.
+        if pressed && !repeat && plain(m) && !m.shift {
+            let doc = self.session.doc();
+            let cell = self
+                .selected_cell
+                .filter(|c| doc.slot(c.track, c.scene).is_some());
+            match (phys, cell) {
+                (Key::Enter, Some(c)) => {
+                    self.session.send(SessionCmd::LaunchSlot {
+                        track: c.track,
+                        scene: c.scene,
+                    });
+                    return true;
+                }
+                (Key::Delete | Key::Backspace, Some(c)) => {
+                    self.delete_clip(c);
+                    return true;
+                }
+                _ => {}
+            }
         }
 
         if self.play_mode && plain(m) {

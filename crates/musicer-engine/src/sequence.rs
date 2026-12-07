@@ -6,6 +6,7 @@
 //! stuck: it plays out the length it started with.
 
 use crate::TimeMaps;
+use crate::launcher::Ownership;
 use crate::plan::RenderPlan;
 use musicer_engine_api::{Event, EventKind, NodeKey};
 use musicer_time::MusicalTime;
@@ -63,6 +64,15 @@ pub(crate) struct Segment {
     pub to: MusicalTime,
 }
 
+impl Segment {
+    /// The block offset of musical time `t`, clamped to the segment.
+    pub(crate) fn offset_of(&self, time: &TimeMaps, sample_rate: f64, t: MusicalTime) -> u32 {
+        let last = (self.len - 1) as i64;
+        let s = time.tempo.sample_at_f64(t, sample_rate).round() as i64 - self.start_sample;
+        self.offset + s.clamp(0, last) as u32
+    }
+}
+
 impl Sequencer {
     pub(crate) fn new() -> Self {
         Self {
@@ -101,6 +111,10 @@ impl Sequencer {
         self.active.len()
     }
 
+    /// Emits timeline events for one segment. A track playing a grid clip
+    /// (`owner`) starts no timeline notes, and its sounding ones end where
+    /// the clip took over.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn segment(
         &mut self,
         plan: &mut RenderPlan,
@@ -109,28 +123,29 @@ impl Sequencer {
         sample_rate: f64,
         seg: &Segment,
         metronome: bool,
+        owner: &dyn Fn(NodeKey) -> Ownership,
     ) {
-        let last = (seg.len - 1) as i64;
-        let offset_of = |t: MusicalTime| -> u32 {
-            let s = time.tempo.sample_at_f64(t, sample_rate).round() as i64 - seg.start_sample;
-            seg.offset + s.clamp(0, last) as u32
-        };
+        let offset_of = |t: MusicalTime| seg.offset_of(time, sample_rate, t);
 
         if let Some(seqs) = sequences {
             for track in &seqs.tracks {
                 let Some(node) = plan.find(track.target) else {
                     continue;
                 };
+                let own = owner(track.target);
                 let first = track.notes.partition_point(|n| n.start < seg.from);
                 for n in &track.notes[first..] {
                     if n.start >= seg.to {
                         break;
                     }
+                    let at = offset_of(n.start);
+                    if own.at(at) {
+                        continue;
+                    }
                     if self.active.len() == self.active.capacity() {
                         self.dropped += 1;
                         continue;
                     }
-                    let at = offset_of(n.start);
                     let kind = EventKind::NoteOn {
                         note_id: n.id,
                         key: n.key,
@@ -155,11 +170,20 @@ impl Sequencer {
         let mut i = 0;
         while i < self.active.len() {
             let a = self.active[i];
-            if a.end >= seg.to {
-                i += 1;
-                continue;
-            }
-            let mut at = offset_of(a.end.max(seg.from));
+            let ends = (a.end < seg.to).then(|| offset_of(a.end.max(seg.from)));
+            // A note that started at or after the takeover came after the
+            // clip stopped again in this segment: it isn't cut.
+            let cut = owner(a.target)
+                .since(seg.offset)
+                .filter(|&c| a.on_offset.is_none_or(|on| on < c));
+            let mut at = match (ends, cut) {
+                (Some(e), Some(c)) => e.min(c),
+                (Some(x), None) | (None, Some(x)) => x,
+                (None, None) => {
+                    i += 1;
+                    continue;
+                }
+            };
             if let Some(on) = a.on_offset
                 && at <= on
             {

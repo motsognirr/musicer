@@ -1337,6 +1337,25 @@ Simplifications, to be lifted later:
 - **No mix view** (§6.2.3) or sends yet: the track list holds the faders, and sends and returns come in M2.
 - **The master is not a track** (§8.4) yet: its fader is the document's `master` and its effects are `master_chain`. It becomes a track of kind `Master` with buses in M2.
 
+**Step 3, the sketch grid (§6.2.1), is implemented.** The grid sits above the note editor: tracks are columns and scenes are rows, eight in a new project. Click a clip's ▶ (or press `Enter`) to launch it, and click its body to select it; the note editor below shows the selected clip. Double-click an empty cell to create a one-bar clip. Drag a clip to move it, with `Ctrl` or `Alt` to copy it; `Ctrl+D` duplicates it into the next empty cell below (or a new scene), and `Delete` removes it. The column on the right launches scenes (tracks with an empty cell in the row stop) and has rename, insert, duplicate and delete in its context menu. Each column has a stop button, and *Stop all* stops every clip.
+
+- **Launching** waits for the next multiple of the clip's launch quantization (none, 1/16 to 1/2, or 1 to 8 bars), or of the project's (1 bar by default, set in the transport bar). Launching while stopped starts the transport. Playing clips are drawn bright with a progress line, queued clips blink, and cued clips have an outlined ▶.
+- **Clips loop** from the moment they were launched, on a launcher clock of their own, so polymeter works and the timeline loop region never restarts them. Switching clips cuts the old clip's notes at the launch point.
+- **Follow actions** per clip: next, previous, first, random other, any, or stop, after 1–64 loops, with a chance (otherwise the clip plays as many loops again before the action is considered again).
+- **Stopping the transport** keeps the launched clips cued: the next play starts them from their beginning. A project opens with its first scene cued, so pressing play in a new project still plays its pattern.
+- **The engine** gets the grid as a `Launcher` table (notes per cell, rebuilt when cells or their clips change) and keeps each track's launch state across table swaps. It publishes per-track state (`LaunchStatus` atomics) for the UI. A deleted clip stops at once.
+- **Project format 2** stores scenes, cells (`Track::slots`) and launch settings. Format 1 projects open with each track's timeline clips moved into the grid, the first into scene 1.
+
+Simplifications, to be lifted later:
+
+- **Clicking a clip selects it** rather than launching it (§6.2.1), so that clicking always selects (§6.4); the ▶ on each clip launches.
+- **No recording into empty cells** yet. It comes with retrospective capture (step 6).
+- **No "arrange from performance"** and no dragging clips or scenes to the timeline: both need the arrange view (M2). Tracks keep their timeline clips in the model; a track playing a grid clip ignores its timeline (decided per block segment), and there is no *back to arrangement* button.
+- **Launch quantization** uses the time signature at the start of the song and counts from where playback started. Locating while playing doesn't move the launcher clock.
+- **Follow actions** have a single action per clip (no A/B pair with chances) and fire after whole loops only. Launches always restart the clip (no legato or toggle launch modes).
+- **No scene or clip colors** (clips take their track's color), no scene tempo or time signature, and no keyboard navigation between cells.
+- **The step grid** now uses sixteenth-note steps, as §11.1 describes; it used quarter notes before.
+
 ### 11.3 Early spikes
 
 Recommended early spikes (before or during M0), each time-boxed to a few days:

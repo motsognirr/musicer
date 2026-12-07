@@ -20,3 +20,7 @@ define_id!(
     /// Identifies a note within a clip.
     NoteId
 );
+define_id!(
+    /// Identifies a scene (a row of the sketch grid).
+    SceneId
+);

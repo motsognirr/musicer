@@ -1,4 +1,4 @@
-//! The note grid: a step-sequencer view of the selected track's clip.
+//! The note grid: a step-sequencer view of the selected clip.
 //!
 //! Click an empty cell to add a sixteenth note, drag sideways to draw a
 //! longer one, click a note to remove it. The piano column auditions.
@@ -7,7 +7,9 @@ use crate::app::MusicerApp;
 use crate::theme;
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, pos2, vec2};
 use musicer_engine_api::LiveEvent;
-use musicer_model::{ClipContent, Command, Note, NoteId};
+use musicer_model::{
+    ClipContent, Command, FollowAction, FollowKind, LaunchQuantize, LaunchSettings, Note, NoteId,
+};
 use musicer_time::MusicalTime;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -16,7 +18,7 @@ const LOWEST: u8 = 24; // C1
 const HIGHEST: u8 = 108; // C8
 const ROW_H: f32 = 14.0;
 const KEYS_W: f32 = 52.0;
-const STEP: MusicalTime = MusicalTime::fraction(1, 4);
+const STEP: MusicalTime = MusicalTime::fraction(1, 16);
 const AUDITION: Duration = Duration::from_millis(250);
 
 fn is_black(pitch: u8) -> bool {
@@ -52,24 +54,46 @@ impl MusicerApp {
                 });
                 return;
             };
-            let Some(inst) = track.clips.first().copied() else {
-                ui.label(RichText::new("This track has no clip").color(theme::TEXT_DIM));
+            let Some((cell, slot)) = self.editor_clip(&doc) else {
+                ui.centered_and_justified(|ui| {
+                    ui.label(
+                        RichText::new(
+                            "Double-click an empty cell in the grid above to create a clip",
+                        )
+                        .color(theme::TEXT_DIM),
+                    );
+                });
                 return;
             };
-            let Some(clip) = doc.clip(inst.clip).cloned() else {
+            let Some(clip) = doc.clip(slot.clip).cloned() else {
                 return;
             };
             let ClipContent::Notes(notes) = &clip.content;
 
-            // Header: clip name and length.
+            // Header: clip name, length and launch settings.
             let sig = doc.time.signature.signature_at(MusicalTime::ZERO);
             let bar = sig.bar_length();
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(&clip.name)
-                        .strong()
-                        .color(theme::track_color(track.color)),
+                let name = if clip.name.is_empty() {
+                    "Clip"
+                } else {
+                    &clip.name
+                };
+                let n = ui.add(
+                    egui::Label::new(
+                        RichText::new(name)
+                            .strong()
+                            .color(theme::track_color(track.color)),
+                    )
+                    .sense(Sense::click()),
                 );
+                self.hint(&n, "Double-click to rename the clip");
+                if n.double_clicked() {
+                    self.dialog = Some(crate::app::Dialog::Rename {
+                        what: crate::app::Rename::Clip(clip.id),
+                        name: clip.name.clone(),
+                    });
+                }
                 ui.separator();
                 ui.label("Length");
                 let bars_now = (clip.length.ticks() as f64 / bar.ticks() as f64).max(0.25);
@@ -94,13 +118,7 @@ impl MusicerApp {
                     }
                 }
                 ui.separator();
-                ui.label(
-                    RichText::new(
-                        "Click: add / remove · Drag: draw a long note · Keys on the left audition",
-                    )
-                    .small()
-                    .color(theme::TEXT_DIM),
-                );
+                self.launch_settings(ui, cell, slot.launch, doc.launch_quantize);
             });
             ui.add_space(4.0);
 
@@ -121,9 +139,12 @@ impl MusicerApp {
                 let c5_row = (HIGHEST - 72) as f32;
                 area = area.vertical_scroll_offset((c5_row * ROW_H - 120.0).max(0.0));
             }
-            let status = self.session.status();
-            let playing = status.playing.load(Ordering::Relaxed);
-            let position = MusicalTime(status.position_ticks.load(Ordering::Relaxed));
+            let playing = self.session.status().playing.load(Ordering::Relaxed);
+            let launch = self.launch_status(track.id);
+            let clip_playing = launch
+                .as_ref()
+                .is_some_and(|s| s.playing() == Some(slot.id.0));
+            let clip_position = launch.map_or(0, |s| s.position_ticks.load(Ordering::Relaxed));
             let held: Vec<u8> = self
                 .keyboard
                 .held_notes()
@@ -235,18 +256,8 @@ impl MusicerApp {
                 }
 
                 // Playhead.
-                if playing
-                    && clip.length > MusicalTime::ZERO
-                    && position >= inst.start
-                    && position < inst.start + inst.length
-                {
-                    let rel = position - inst.start + inst.offset;
-                    let rel = if inst.looped {
-                        rel.wrap(clip.length)
-                    } else {
-                        rel
-                    };
-                    let x = step_x(rel);
+                if playing && clip_playing {
+                    let x = step_x(MusicalTime(clip_position));
                     painter.line_segment(
                         [pos2(x, grid_rect.top()), pos2(x, grid_rect.bottom())],
                         Stroke::new(1.5, theme::PLAY),
@@ -390,5 +401,106 @@ impl MusicerApp {
                 }
             });
         });
+    }
+}
+
+impl MusicerApp {
+    /// Launch quantization and follow action of the edited clip.
+    fn launch_settings(
+        &mut self,
+        ui: &mut egui::Ui,
+        cell: crate::sketch::Cell,
+        launch: LaunchSettings,
+        global: LaunchQuantize,
+    ) {
+        let mut new = launch;
+        ui.label("Launch");
+        let text = match launch.quantize {
+            None => format!("Global ({})", global.label()),
+            Some(q) => q.label().to_owned(),
+        };
+        let r = egui::ComboBox::from_id_salt(("clip-quantize", cell))
+            .width(96.0)
+            .selected_text(text)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut new.quantize, None, "Global");
+                for q in LaunchQuantize::ALL {
+                    ui.selectable_value(&mut new.quantize, Some(q), q.label());
+                }
+            })
+            .response;
+        self.hint(&r, "When a launch of this clip takes effect");
+
+        ui.label("Then");
+        let text = new.follow.map_or("Keep looping", |f| f.action.label());
+        let r = egui::ComboBox::from_id_salt(("clip-follow", cell))
+            .width(100.0)
+            .selected_text(text)
+            .show_ui(ui, |ui| {
+                let mut kind = new.follow.map(|f| f.action);
+                ui.selectable_value(&mut kind, None, "Keep looping");
+                for k in FollowKind::ALL {
+                    ui.selectable_value(&mut kind, Some(k), k.label());
+                }
+                new.follow = kind.map(|action| FollowAction {
+                    action,
+                    ..new.follow.unwrap_or_default()
+                });
+            })
+            .response;
+        self.hint(
+            &r,
+            "Follow action: what the track plays after this clip has looped",
+        );
+        let mut gesture = None;
+        if let Some(f) = &mut new.follow {
+            ui.label("after");
+            let id = Id::unique(("follow-loops", cell));
+            let mut loops = self.shown(id, f.after_loops as f64);
+            let suffix = if loops.round() == 1.0 {
+                " loop"
+            } else {
+                " loops"
+            };
+            let r = ui.add(
+                egui::DragValue::new(&mut loops)
+                    .range(1.0..=64.0)
+                    .speed(0.05)
+                    .max_decimals(0)
+                    .suffix(suffix),
+            );
+            self.hint(&r, "How many times the clip plays first");
+            gesture = gesture.or(self.gesture(id, &r));
+            self.remember(id, &r, loops);
+            f.after_loops = loops.round().clamp(1.0, 64.0) as u32;
+
+            let id = Id::unique(("follow-chance", cell));
+            let mut pct = self.shown(id, (f.chance * 100.0).round() as f64);
+            let r = ui.add(
+                egui::DragValue::new(&mut pct)
+                    .range(0.0..=100.0)
+                    .speed(0.5)
+                    .max_decimals(0)
+                    .suffix("%"),
+            );
+            self.hint(
+                &r,
+                "Chance of the follow action; otherwise the clip plays as many loops again",
+            );
+            gesture = gesture.or(self.gesture(id, &r));
+            self.remember(id, &r, pct);
+            f.chance = (pct.round() / 100.0).clamp(0.0, 1.0) as f32;
+        }
+        if new != launch {
+            self.session.edit_gesture(
+                Command::SetLaunchSettings {
+                    track: cell.track,
+                    scene: cell.scene,
+                    launch: new,
+                },
+                gesture,
+                None,
+            );
+        }
     }
 }

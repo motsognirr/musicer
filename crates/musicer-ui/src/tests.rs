@@ -149,6 +149,10 @@ fn every_view_renders() {
             path: "/tmp/".into(),
         },
         Dialog::ConfirmDiscard(crate::app::AfterDiscard::New),
+        Dialog::Rename {
+            what: crate::app::Rename::Scene(h.app.session.doc().scenes[0].id),
+            name: "Verse".into(),
+        },
     ] {
         h.app.dialog = Some(dialog);
         h.frame(Vec::new(), Modifiers::NONE);
@@ -193,4 +197,153 @@ fn every_effect_renders_on_tracks_and_the_master() {
     h.app.session.edit(Command::RemoveDevice { device: first });
     h.wait_for("removal", |a| a.session.doc().master_chain.len() == n - 1);
     h.frame(Vec::new(), Modifiers::NONE);
+}
+
+#[test]
+fn grid_clips_are_created_launched_duplicated_and_deleted() {
+    use crate::sketch::Cell;
+    let mut h = Harness::new();
+    let doc = h.app.session.doc();
+    let track = doc.tracks[0].id;
+    let cell = Cell {
+        track,
+        scene: doc.scenes[2].id,
+    };
+    h.app.create_clip(cell);
+    h.wait_for("the clip", |a| {
+        a.session.doc().slot(track, cell.scene).is_some()
+    });
+    let d = h.app.session.doc();
+    assert_eq!(
+        h.app.editor_clip(&d).map(|e| e.0),
+        Some(cell),
+        "the editor follows"
+    );
+
+    // Ctrl+D copies it into the next empty cell and selects the copy.
+    h.tap(Key::D, Modifiers::COMMAND);
+    h.wait_for("the copy", |a| a.session.doc().tracks[0].slots[3].is_some());
+    let copy = h.app.session.doc().tracks[0].slots[3].unwrap();
+    assert_eq!(h.app.selected_cell.map(|c| c.scene), Some(doc.scenes[3].id));
+    assert_ne!(
+        copy.clip,
+        h.app.session.doc().tracks[0].slots[2].unwrap().clip
+    );
+
+    // Enter launches the selected clip and starts the transport.
+    let status = h.app.launch_status(track).unwrap();
+    h.tap(Key::Enter, Modifiers::NONE);
+    h.wait_for("playback", |a| {
+        a.session.status().playing.load(Ordering::Relaxed)
+    });
+    h.wait_for("the launch", |_| {
+        status.queued() == Some(copy.id.0) || status.playing() == Some(copy.id.0)
+    });
+    // The grid draws playing and queued states.
+    h.frame(Vec::new(), Modifiers::NONE);
+
+    // Delete removes it.
+    h.tap(Key::Delete, Modifiers::NONE);
+    h.wait_for("deletion", |a| a.session.doc().tracks[0].slots[3].is_none());
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.app.selected_cell, None);
+    h.tap(Key::Space, Modifiers::NONE);
+}
+
+#[test]
+fn duplicating_into_a_new_scene_keeps_the_selection() {
+    use crate::sketch::Cell;
+    let mut h = Harness::new();
+    let doc = h.app.session.doc();
+    let track = doc.tracks[0].id;
+    let last = doc.scenes.len() - 1;
+    let cell = Cell {
+        track,
+        scene: doc.scenes[last].id,
+    };
+    h.app.create_clip(cell);
+    h.wait_for("the clip", |a| {
+        a.session.doc().slot(track, cell.scene).is_some()
+    });
+    h.app.select_cell(cell);
+    // No empty cell below the last scene: the copy goes into a new one,
+    // which the frames right after Ctrl+D don't see yet.
+    h.tap(Key::D, Modifiers::COMMAND);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.wait_for("the new scene", |a| {
+        a.session.doc().scenes.len() == last + 2
+    });
+    h.frame(Vec::new(), Modifiers::NONE);
+    let d = h.app.session.doc();
+    let copy = Cell {
+        track,
+        scene: d.scenes[last + 1].id,
+    };
+    assert_eq!(h.app.selected_cell, Some(copy));
+    assert_eq!(h.app.editor_clip(&d).map(|e| e.0), Some(copy));
+
+    // The same without the race: a scene the document doesn't have yet
+    // keeps its selection, and one that existed ends it when removed.
+    let soon = Cell {
+        track,
+        scene: musicer_model::SceneId::new(),
+    };
+    h.app.select_cell(soon);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.app.selected_cell, Some(soon));
+    h.app.select_cell(copy);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.app
+        .session
+        .edit(musicer_model::Command::RemoveScene { scene: copy.scene });
+    h.wait_for("the removal", |a| {
+        a.session.doc().scene_index(copy.scene).is_none()
+    });
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.app.selected_cell, None);
+}
+
+#[test]
+fn a_new_track_starts_with_empty_cells() {
+    let mut h = Harness::new();
+    let doc = h.app.session.doc();
+    let (track, device) = musicer_model::template::instrument_track(
+        "Bass",
+        [1, 2, 3],
+        musicer_model::template::DEFAULT_INSTRUMENT,
+        doc.scenes.len(),
+    );
+    let id = track.id;
+    h.app.session.edit(musicer_model::Command::AddTrack {
+        track,
+        devices: vec![device],
+        clips: vec![],
+        index: 1,
+    });
+    h.wait_for("the track", |a| a.session.doc().track(id).is_some());
+    let first = crate::sketch::Cell {
+        track: doc.tracks[0].id,
+        scene: doc.scenes[0].id,
+    };
+    h.app.select_cell(first);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.app.selected_cell, Some(first));
+
+    // Selecting the empty track drops the cell selection, so Delete can't
+    // remove a clip the editor doesn't show.
+    h.app.selected_track = Some(id);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let d = h.app.session.doc();
+    assert!(h.app.editor_clip(&d).is_none(), "nothing to edit yet");
+    assert_eq!(h.app.selected_cell, None);
+    h.tap(Key::Delete, Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(h.app.session.doc().slot(first.track, first.scene).is_some());
+
+    // Back on the first track, the cell selection follows the editor.
+    h.app.selected_track = Some(first.track);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let d = h.app.session.doc();
+    assert_eq!(h.app.editor_clip(&d).map(|e| e.0), Some(first));
+    assert_eq!(h.app.selected_cell, Some(first));
 }
